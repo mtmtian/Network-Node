@@ -34,6 +34,7 @@ SENSITIVE = '🛡 敏感服务'
 AUTO = '⚡ 自动测速'
 MANUAL = '🔧 手动选择'
 OVERSEAS = '🌐 普通海外'
+TRADING = '📈 交易'
 CN = '🇨🇳 国内流量'
 APPLE = '🍎 Apple 基础服务'
 ADS = '🛑 屏蔽流量'
@@ -51,6 +52,7 @@ DNS = {
 
 
 GOOGLE_EXIT = re.compile(r'[A-Za-z0-9][A-Za-z0-9_-]{0,63}/(?:Reality|CDN)')
+TRADING_EXIT = re.compile(r'[A-Za-z0-9][A-Za-z0-9_-]{0,63}/(?:Reality|HY2|AnyTLS|CDN)')
 
 
 def quote(value):
@@ -93,12 +95,17 @@ def load_plan(root, profile):
     standalone = plan.pop('standalone', False)
     if not isinstance(standalone, bool):
         raise ValueError('standalone 必须为布尔值')
+    trading = plan.pop('trading_proxy', None)
+    if trading is not None and (not isinstance(trading, str) or not TRADING_EXIT.fullmatch(trading)):
+        raise ValueError('trading_proxy 必须指定一个服务器别名/协议节点')
     shared = {'sources', 'sensitive', 'credential_identity'}
     legacy = {'sources', 'sensitive', 'devices', 'client'}
     snapshot = {'snapshot', 'sensitive'}
     if not isinstance(plan, dict) or set(plan) not in (shared, legacy, snapshot):
         raise ValueError('aggregate.json 需要 sources、sensitive、credential_identity；也接受旧版 devices/client 格式')
     if set(plan) == snapshot:
+        if trading is not None:
+            raise ValueError('trading_proxy 需要 sources 中的独立交易服务器')
         if plan['snapshot'] != 'nodes.json':
             raise ValueError('快照必须引用 profile 内的 nodes.json')
         sensitive = plan['sensitive']
@@ -109,7 +116,8 @@ def load_plan(root, profile):
         return plan | {'sources': [], 'devices': ['shared'], 'credential_identity': 'shared',
                        'standalone': standalone, 'mihomo_main_policy': main_policy,
                        'mihomo_agy_proxy': agy_proxy, 'mihomo_google_ai_exits': split,
-                       'stash_google_ai_proxy': stash_proxy, 'google_ai_select': google_select}
+                       'stash_google_ai_proxy': stash_proxy, 'google_ai_select': google_select,
+                       'trading_proxy': None}
     if set(plan) == shared:
         identity = plan['credential_identity']
         if not isinstance(identity, str) or not DEVICE.fullmatch(identity):
@@ -127,6 +135,7 @@ def load_plan(root, profile):
     plan['mihomo_google_ai_exits'] = split
     plan['stash_google_ai_proxy'] = stash_proxy
     plan['google_ai_select'] = google_select
+    plan['trading_proxy'] = trading
     devices = plan['devices']
     if (not isinstance(devices, list) or not devices
             or any(not isinstance(d, str) or not DEVICE.fullmatch(d) for d in devices)
@@ -150,6 +159,11 @@ def load_plan(root, profile):
                    or n.split('/', 1)[1] not in ('Reality', 'CDN') for n in sensitive)
             or len(set(sensitive)) != len(sensitive)):
         raise ValueError('sensitive 必须按优先顺序列出 source 别名/Reality 或 source 别名/CDN')
+    if trading:
+        alias = trading.split('/')[0]
+        ai_exits = [*sensitive, *(split or {}).values(), stash_proxy, agy_proxy]
+        if alias not in names or any(n and n.split('/')[0] == alias for n in ai_exits):
+            raise ValueError('交易服务器必须独立于敏感服务和 Google AI')
     return plan
 
 
@@ -232,19 +246,22 @@ def group(name, kind, proxies, target):
     return text + '    proxies:\n' + ''.join(f'      - {quote(n)}\n' for n in proxies) + '\n'
 
 
-def groups(nodes, sensitive, target, *, daily=False, google_default=None):
-    auto = [name for name in nodes if not name.endswith('/Reality-WARP')]
+def groups(nodes, sensitive, target, *, daily=False, google_default=None, trading_proxy=None):
+    general_nodes = [name for name in nodes if name != trading_proxy]
+    auto = [name for name in general_nodes if not name.endswith('/Reality-WARP')]
     selections = [(AI, [SENSITIVE])]
     if google_default is not None:
-        other_nodes = [name for name in nodes if name != google_default and GOOGLE_EXIT.fullmatch(name)]
+        other_nodes = [name for name in general_nodes if name != google_default and GOOGLE_EXIT.fullmatch(name)]
         selections.append((GOOGLE_AI, [google_default, *other_nodes]))
+    if trading_proxy:
+        selections.append((TRADING, [trading_proxy, OVERSEAS]))
     selections.extend([(OVERSEAS, [AUTO, SENSITIVE, MANUAL]), (CN, ['DIRECT', SENSITIVE, MANUAL]),
                        (APPLE, ['DIRECT', OVERSEAS, SENSITIVE] if daily else [SENSITIVE, MANUAL]),
                        (ADS, ['REJECT', SENSITIVE, MANUAL, 'DIRECT'])])
     return ('proxy-groups:\n' + ''.join(group(n, 'select', options, target) for n, options in selections)
             + group(SENSITIVE, 'select' if daily else 'fallback', sensitive, target)
             + group(AUTO, 'url-test', auto, target)
-            + group(MANUAL, 'select', list(nodes), target))
+            + group(MANUAL, 'select', general_nodes, target))
 
 
 def dns_policy(rules, *, daily=False, general_dns=None, pinned_google_ai=False):
@@ -256,12 +273,15 @@ def dns_policy(rules, *, daily=False, general_dns=None, pinned_google_ai=False):
         if not line.startswith('  - '):
             continue
         fields = line[4:].split(',')
-        if len(fields) < 3 or fields[2] not in policies_used:
+        if len(fields) < 3:
+            continue
+        policy = OVERSEAS if fields[2] == TRADING else fields[2]
+        if policy not in policies_used:
             continue
         if fields[0] == 'DOMAIN':
-            policies[fields[1]] = fields[2]
+            policies[fields[1]] = policy
         elif fields[0] == 'DOMAIN-SUFFIX':
-            policies['+.' + fields[1]] = fields[2]
+            policies['+.' + fields[1]] = policy
     # Sensitive sets precede CN when a domain belongs to more than one set.
     policies['geosite:category-ai-!cn'] = AI
     for name in ('facebook', 'instagram', 'whatsapp'):
@@ -281,7 +301,7 @@ def dns_policy(rules, *, daily=False, general_dns=None, pinned_google_ai=False):
 
 
 def compose(profile, device, target, nodes, sensitive, *, main_policy='strict', agy_proxy=None, split=None,
-            stash_proxy=None, google_select=False):
+            stash_proxy=None, google_select=False, trading_proxy=None):
     daily = target == 'mihomo' and main_policy == 'daily'
     balanced = target == 'mihomo' and main_policy == 'balanced'
     if agy_proxy is not None and (agy_proxy not in nodes or agy_proxy not in sensitive):
@@ -354,7 +374,8 @@ def compose(profile, device, target, nodes, sensitive, *, main_policy='strict', 
         protected.append(('DOMAIN', 'geminiweb-pa.clients6.google.com'))
         if split or stash_proxy is not None:
             protected.extend(('DOMAIN', host) for host in STUDIO_BACKENDS)
-    values['ORDINARY_LOCAL_RULES'] = ordinary_rules(OVERSEAS, protected).rstrip()
+    values['ORDINARY_LOCAL_RULES'] = ordinary_rules(
+        OVERSEAS, protected, trading=TRADING if trading_proxy else None).rstrip()
     rules = rule_template.format(**values)
     used = set(re.findall(r'RULE-SET,([^,]+),', rules))
     providers = ''.join(f'  {name}:\n{body}' for name, body in re.findall(
@@ -380,7 +401,8 @@ def compose(profile, device, target, nodes, sensitive, *, main_policy='strict', 
             '    - 192.168.0.0/16\n    - 169.254.0.0/16\n    - 100.64.0.0/10\n'
             '    - ::1/128\n    - fc00::/7\n    - fe80::/10\n'
             '  dns-hijack:\n')
-    group_text = groups(nodes, sensitive, target, daily=daily or balanced, google_default=google_default)
+    group_text = groups(nodes, sensitive, target, daily=daily or balanced, google_default=google_default,
+                        trading_proxy=trading_proxy)
     config = (header + '\n\nproxies:\n' + '\n'.join(nodes.values()) + '\n'
               + group_text + 'rule-providers:\n' + providers + '\nrules:\n' + rules)
     return protect_lightpanda(config, target)
@@ -434,6 +456,7 @@ def generate(root, profile, *, target=None, check=False, publish_to=None):
             stack.enter_context(profile_lock(state))
         bundles = []
         split = plan['mihomo_google_ai_exits']
+        trading = plan['trading_proxy']
         # Validate the extra service exits as VLESS/UDP without adding them to the shared sensitive group.
         validated_nodes = plan['sensitive'] + (list(split.values()) if split else [])
         for client in targets:
@@ -444,16 +467,25 @@ def generate(root, profile, *, target=None, check=False, publish_to=None):
             directory = root / 'clash-configs' / client
             rendered = {}
             for device, available in nodes.items():
+                general_nodes = available
+                if trading:
+                    if trading not in available:
+                        raise ValueError('指定的交易节点不在主配置中')
+                    prefix = trading.split('/', 1)[0] + '/'
+                    general_nodes = {name: block for name, block in available.items()
+                                     if not name.startswith(prefix)}
+                    available = general_nodes | {trading: available[trading]}
                 shared = 'credential_identity' in plan
                 filename = f'{profile}.yaml' if shared else f'{profile}-{device}.yaml'
                 text = compose(profile, 'mac' if shared else device, client, available, plan['sensitive'],
                                main_policy=plan['mihomo_main_policy'], agy_proxy=plan['mihomo_agy_proxy'],
-                               split=split, stash_proxy=stash_proxy, google_select=plan['google_ai_select'])
+                               split=split, stash_proxy=stash_proxy, google_select=plan['google_ai_select'],
+                               trading_proxy=trading)
                 if shared:
                     text = text.replace('# Network-Node config — device: mac', '# Network-Node shared client config', 1)
                 rendered[directory / filename] = text
                 if plan.get('standalone'):
-                    for alias, (selected, preferred) in standalone_selections(available, plan['sensitive']).items():
+                    for alias, (selected, preferred) in standalone_selections(general_nodes, plan['sensitive']).items():
                         # Snapshot labels alone are not proof of transport/UDP support.
                         if 'snapshot' in plan:
                             snapshot_nodes(root, profile, client, preferred)

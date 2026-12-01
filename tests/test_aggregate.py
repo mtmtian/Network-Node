@@ -83,6 +83,52 @@ class AggregateTest(unittest.TestCase):
         self.plan['credential_identity'] = 'mac'
         self.save_plan()
 
+    @unittest.skipIf(yaml is None, 'PyYAML required')
+    def test_trading_server_is_only_used_for_ibkr_and_tradingview(self):
+        self.shared_plan()
+        self.plan.update(standalone=True, mihomo_main_policy='daily',
+                         mihomo_google_ai_exits={'agy': 'cstone/Reality', 'default': 'cstone/Reality'},
+                         stash_google_ai_proxy='cstone/Reality', google_ai_select=True)
+        self.save_plan()
+        self.assertEqual(self.generate(), 0)
+        clients = ('stash', 'mihomo')
+        old = {target: yaml.safe_load(self.output(target=target).read_text()) for target in clients}
+        shutil.copytree(self.root / 'profiles/fast', self.root / 'profiles/japan')
+        self.plan['sources'].append({'profile': 'japan', 'name': 'jptri'})
+        self.plan['trading_proxy'] = 'jptri/HY2'
+        self.save_plan()
+        self.assertEqual(self.generate(), 0)
+        catalog = json.loads(ordinary_policy.DATA.read_text())
+        pinned = {domain for service in ('ibkr', 'tradingview') for domain in catalog[service]['suffixes']}
+        for target in clients:
+            with self.subTest(client=target):
+                path = self.output(target=target)
+                new = yaml.safe_load(path.read_text())
+                self.assertEqual([p for p in new['proxies'] if p['name'] != 'jptri/HY2'],
+                                 old[target]['proxies'])
+                self.assertEqual(new['proxies'][-1]['name'], 'jptri/HY2')
+                trade = next(g for g in new['proxy-groups'] if g['name'] == aggregate.TRADING)
+                self.assertEqual(trade['proxies'], ['jptri/HY2', aggregate.OVERSEAS])
+                self.assertEqual([g for g in new['proxy-groups'] if g != trade], old[target]['proxy-groups'])
+                expected = [r.rsplit(',', 1)[0] + ',' + aggregate.TRADING
+                            if r.split(',')[1] in pinned else r for r in old[target]['rules']]
+                self.assertEqual(new['rules'], expected)
+                self.assertEqual(new['dns'], old[target]['dns'])
+                self.assertFalse((path.parent / 'routing-jptri.yaml').exists())
+                standalone = yaml.safe_load((path.parent / 'routing-cstone.yaml').read_text())
+                self.assertNotIn(aggregate.TRADING, {g['name'] for g in standalone['proxy-groups']})
+
+    def test_invalid_trading_outlet_does_not_render(self):
+        self.shared_plan()
+        for proxy, error in (('cstone/HY2', '独立'), ('lax/CDN', '不在主配置中'),
+                             ('lax/Reality,DIRECT', '服务器别名')):
+            with self.subTest(proxy=proxy):
+                self.plan['trading_proxy'] = proxy
+                self.save_plan()
+                with self.assertRaisesRegex(ValueError, error):
+                    self.generate()
+                self.assertFalse(self.output().exists())
+
     def test_shared_plan_defaults_to_two_clients_without_device_labels(self):
         # Given one existing identity, both clients share nodes but not their schema/files.
         self.shared_plan()

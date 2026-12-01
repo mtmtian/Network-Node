@@ -22,15 +22,16 @@ def domain_overlap(kind, value, protected_kind, protected_value):
             or (protected_kind == 'DOMAIN-SUFFIX' and value.endswith('.' + protected_value)))
 
 
-def ordinary_rules(group, protected):
+def ordinary_rules(group, protected, *, trading=None):
     """Compile a reviewed catalog, rejecting broad clouds and sensitive overlap."""
     services = json.loads(DATA.read_text())
     if not isinstance(services, dict) or not services:
         raise ValueError('普通海外服务清单必须为非空对象')
     lines, seen = [], set()
-    for service in services.values():
+    for name, service in services.items():
         if not isinstance(service, dict) or set(service) != {'domains', 'suffixes', 'ip_cidrs'}:
             raise ValueError('普通海外服务需要 domains、suffixes、ip_cidrs')
+        destination = trading if trading and name in {'ibkr', 'tradingview'} else group
         for field, kind in (('domains', 'DOMAIN'), ('suffixes', 'DOMAIN-SUFFIX'), ('ip_cidrs', 'IP-CIDR')):
             if not isinstance(service[field], list):
                 raise ValueError('普通海外清单字段必须为列表')
@@ -45,7 +46,7 @@ def ordinary_rules(group, protected):
                     if not network.is_global or network.prefixlen < (20 if network.version == 4 else 32):
                         raise ValueError('普通海外 CIDR 必须为明确的服务公网网段')
                     rule_kind = 'IP-CIDR6' if network.version == 6 else kind
-                    line = f'  - {rule_kind},{value},{group},no-resolve'
+                    line = f'  - {rule_kind},{value},{destination},no-resolve'
                 else:
                     if not re.fullmatch(r'[a-z0-9]+(?:[a-z0-9.-]*[a-z0-9])?', value) or '.' not in value:
                         raise ValueError('普通海外域名格式无效')
@@ -53,7 +54,7 @@ def ordinary_rules(group, protected):
                         raise ValueError('不能把共享云或 CDN 整体加入普通海外清单')
                     if any(domain_overlap(kind, value, k, v) for k, v in protected):
                         raise ValueError('普通海外清单与敏感域名重叠，已停止生成')
-                    line = f'  - {kind},{value},{group}'
+                    line = f'  - {kind},{value},{destination}'
                 if (kind, value) in seen:
                     raise ValueError('普通海外规则重复')
                 seen.add((kind, value))
