@@ -1,6 +1,7 @@
 """Explicit Mihomo main-subscription policy; standalone and Stash stay strict."""
 
 OVERSEAS_DNS = ('8.8.8.8', '8.8.4.4')
+X_SUFFIXES = ('x.com', 'twitter.com', 'twimg.com', 't.co')
 
 
 def apple_ai_rules(ai):
@@ -14,7 +15,7 @@ def overseas_dns_rules(overseas):
     return ''.join(f'  - IP-CIDR,{ip}/32,{overseas},no-resolve\n' for ip in OVERSEAS_DNS)
 
 
-def daily_sections(ai, sensitive, overseas, apple, cn):
+def daily_sections(ai, sensitive, overseas, apple, cn, *, x_proxy=None):
     def rules(kind, names, policy):
         return ''.join(f'  - {kind},{name},{policy}\n' for name in names)
 
@@ -24,8 +25,8 @@ def daily_sections(ai, sensitive, overseas, apple, cn):
                           'login.windows.net', 'odc.officeapps.live.com', 'graph.microsoft.com',
                           'substrate.office.com', 'privacy.microsoft.com',
                           'cdn.odc.officeapps.live.com', 'logincdn.msauth.net'), ai)
-        + rules('DOMAIN-SUFFIX', ('copilot.microsoft.com', 'copilot.cloud.microsoft', 'copilot.com',
-                                 'x.com', 'twitter.com', 'twimg.com', 't.co'), ai)
+        + rules('DOMAIN-SUFFIX', ('copilot.microsoft.com', 'copilot.cloud.microsoft', 'copilot.com'), ai)
+        + rules('DOMAIN-SUFFIX', X_SUFFIXES, x_proxy or ai)
         + rules('DOMAIN', ('aida.googleapis.com', 'aisandbox-pa.googleapis.com'), ai)
         + rules('DOMAIN-SUFFIX', ('chatgpt.livekit.cloud',), ai))
     relay = (rules('DOMAIN', ('mask-api.fe.apple-dns.net', 'mask-api.icloud.com',

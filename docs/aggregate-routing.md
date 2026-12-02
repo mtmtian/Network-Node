@@ -95,6 +95,20 @@ python3 aggregate.py render --profile routing
 
 本机 routing 计划已迁移到共享 mac 凭据身份、开启 standalone 和 daily；源服务器配置、账号清单不变。此次仅 render Mihomo。已有 Stash 成品与 iCloud 文件未改写；未来显式 render Stash 会按共享计划生成共享文件名，不再生成两份设备文件，执行前应核对设备使用情况。
 
+## IBKR 与 TradingView 专用出口
+
+在汇总计划的 `sources` 加入独立服务器，再设置可选的 `"trading_proxy": "jptri/HY2"`。主配置会出现「📈 交易」策略组，默认选此节点，也可以手动选回「普通海外」。两端都会将现有 IBKR、TradingView 域名清单指向该组。使用 `trading_proxy` 的服务器别名必须独立于敏感服务和 Google AI。
+
+这个服务器只向主配置提供指定节点。「🔧 手动选择」可以选该节点，普通测速、AI 策略组和原有单服务器文件继续使用原节点。未配置 `trading_proxy` 时，IBKR 和 TradingView 继续走普通海外。规则覆盖以现有域名清单为准，独立 TWS 若连接其他地址，仍按原规则匹配。
+
+当前交易候选使用 ACEBGP 日本 JP-TRI-Plus（Debian 13、100 Mbps、每月 1 TB），本地服务器配置名为 `acebgp-jp-tri`，汇总别名为 `jptri`。账号、SSH 密钥、实例地址和客户端凭据由本地服务器配置保存。
+
+## 选择使用日本节点的社媒
+
+已配置 `trading_proxy` 的主配置可额外设置 `"social_services": ["youtube", "telegram", "threads"]`。两端会为所列服务生成独立的「💬 社媒」组，默认选择同一个日本节点，也可手动选择「普通海外」。YouTube Music 使用现有 YouTube 专用域名，Telegram 复用已有域名和公网网段，Threads 复用固定版本的专用规则集。
+
+Threads 可单独选入本组。共享 Meta 资源、其他 AI、通用登录依赖、规则下载和未匹配流量继续遵守原规则。可另外启用 `x` 和 `grok`。X 与站内 Grok 共用 `x.com`，启用 `x` 时两者的请求都会跟随该域名。启用 `grok` 会额外分流 `grok.com` 和 `api.x.ai`，保留其他 `x.ai` 子域与 Grokipedia 的原有规则。社媒组与交易组分享同一个节点的带宽和流量。
+
 ## 按主配置节点生成单服务器文件
 
 共享计划设置 `"standalone": true` 后，默认 render 同时生成主配置与每个服务器别名的独立文件，每份都有 Stash / Mihomo 两种格式。例如 `routing-cstone.yaml`、`routing-lax.yaml`、`routing-gcloud.yaml`；文件名的 routing 表示来自主配置，后缀是服务器名，不是设备名。

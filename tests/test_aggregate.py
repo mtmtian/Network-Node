@@ -83,6 +83,136 @@ class AggregateTest(unittest.TestCase):
         self.plan['credential_identity'] = 'mac'
         self.save_plan()
 
+    @unittest.skipIf(yaml is None, 'PyYAML required')
+    def test_trading_node_can_be_selected_manually_without_entering_auto_or_ai_groups(self):
+        self.shared_plan()
+        self.plan.update(standalone=True, mihomo_main_policy='daily',
+                         mihomo_google_ai_exits={'agy': 'cstone/Reality', 'default': 'cstone/Reality'},
+                         stash_google_ai_proxy='cstone/Reality', google_ai_select=True)
+        self.save_plan()
+        self.assertEqual(self.generate(), 0)
+        clients = ('stash', 'mihomo')
+        old = {target: yaml.safe_load(self.output(target=target).read_text()) for target in clients}
+        shutil.copytree(self.root / 'profiles/fast', self.root / 'profiles/japan')
+        self.plan['sources'].append({'profile': 'japan', 'name': 'jptri'})
+        self.plan['trading_proxy'] = 'jptri/HY2'
+        self.save_plan()
+        self.assertEqual(self.generate(), 0)
+        catalog = json.loads(ordinary_policy.DATA.read_text())
+        pinned = {domain for service in ('ibkr', 'tradingview') for domain in catalog[service]['suffixes']}
+        for target in clients:
+            with self.subTest(client=target):
+                path = self.output(target=target)
+                new = yaml.safe_load(path.read_text())
+                self.assertEqual([p for p in new['proxies'] if p['name'] != 'jptri/HY2'],
+                                 old[target]['proxies'])
+                self.assertEqual(new['proxies'][-1]['name'], 'jptri/HY2')
+                trade = next(g for g in new['proxy-groups'] if g['name'] == aggregate.TRADING)
+                self.assertEqual(trade['proxies'], ['jptri/HY2', aggregate.OVERSEAS])
+                expected_groups = old[target]['proxy-groups']
+                manual = next(g for g in expected_groups if g['name'] == aggregate.MANUAL)
+                manual['proxies'].append('jptri/HY2')
+                self.assertEqual([g for g in new['proxy-groups'] if g != trade], expected_groups)
+                expected = [r.rsplit(',', 1)[0] + ',' + aggregate.TRADING
+                            if r.split(',')[1] in pinned else r for r in old[target]['rules']]
+                self.assertEqual(new['rules'], expected)
+                self.assertEqual(new['dns'], old[target]['dns'])
+                self.assertFalse((path.parent / 'routing-jptri.yaml').exists())
+                standalone = yaml.safe_load((path.parent / 'routing-cstone.yaml').read_text())
+                self.assertNotIn(aggregate.TRADING, {g['name'] for g in standalone['proxy-groups']})
+                self.assertNotIn('jptri/HY2', {p['name'] for p in standalone['proxies']})
+
+    def test_invalid_trading_outlet_does_not_render(self):
+        self.shared_plan()
+        for proxy, error in (('cstone/HY2', '独立'), ('lax/CDN', '不在主配置中'),
+                             ('lax/Reality,DIRECT', '服务器别名')):
+            with self.subTest(proxy=proxy):
+                self.plan['trading_proxy'] = proxy
+                self.save_plan()
+                with self.assertRaisesRegex(ValueError, error):
+                    self.generate()
+                self.assertFalse(self.output().exists())
+
+    @unittest.skipIf(yaml is None, 'PyYAML required')
+    def test_social_services_reuse_trading_node_without_changing_ai_or_overseas(self):
+        self.shared_plan()
+        self.plan.update(trading_proxy='lax/HY2', standalone=True, mihomo_main_policy='daily',
+                         mihomo_google_ai_exits={'agy': 'cstone/Reality', 'default': 'cstone/Reality'},
+                         stash_google_ai_proxy='cstone/Reality', google_ai_select=True)
+        self.save_plan()
+        self.assertEqual(self.generate(), 0)
+        clients = ('stash', 'mihomo')
+        old = {target: yaml.safe_load(self.output(target=target).read_text()) for target in clients}
+        self.plan['social_services'] = ['youtube', 'telegram', 'threads']
+        self.save_plan()
+        self.assertEqual(self.generate(), 0)
+
+        catalog = json.loads(ordinary_policy.DATA.read_text())
+        selected = {'ordinary-threads'}
+        for name in ('youtube', 'telegram'):
+            selected.update(value for field in ('domains', 'suffixes', 'ip_cidrs') for value in catalog[name][field])
+        for target in clients:
+            with self.subTest(client=target):
+                path = self.output(target=target)
+                new = yaml.safe_load(path.read_text())
+                social = next(group for group in new['proxy-groups'] if group['name'] == aggregate.SOCIAL)
+                self.assertEqual(social['proxies'], ['lax/HY2', aggregate.OVERSEAS])
+                self.assertEqual([g for g in new['proxy-groups'] if g != social], old[target]['proxy-groups'])
+                self.assertEqual(new['proxies'], old[target]['proxies'])
+                self.assertEqual(new['rule-providers'], old[target]['rule-providers'])
+                self.assertEqual(new['dns'], old[target]['dns'])
+                expected = []
+                for row in old[target]['rules']:
+                    fields = row.split(',')
+                    if len(fields) > 2 and fields[1] in selected and fields[2] == aggregate.OVERSEAS:
+                        fields[2] = aggregate.SOCIAL
+                    expected.append(','.join(fields))
+                self.assertEqual(new['rules'], expected)
+                self.assertEqual({r.split(',')[1] for r in new['rules'] if r.split(',')[2:3] == [aggregate.SOCIAL]},
+                                 selected)
+                standalone = yaml.safe_load((path.parent / 'routing-cstone.yaml').read_text())
+                self.assertNotIn(aggregate.SOCIAL, {g['name'] for g in standalone['proxy-groups']})
+
+    def test_social_services_require_known_names_and_trading_proxy(self):
+        self.shared_plan()
+        self.plan['social_services'] = ['youtube']
+        self.save_plan()
+        with self.assertRaisesRegex(ValueError, '需要指定 trading_proxy'):
+            self.generate()
+        self.plan['trading_proxy'] = 'lax/HY2'
+        for invalid in (['facebook'], ['youtube', 'youtube'], [['telegram']], 'telegram'):
+            with self.subTest(invalid=invalid):
+                self.plan['social_services'] = invalid
+                self.save_plan()
+                with self.assertRaisesRegex(ValueError, 'social_services'):
+                    self.generate()
+
+    @unittest.skipIf(yaml is None, 'PyYAML required')
+    def test_x_and_grok_opt_in_changes_only_their_app_destinations(self):
+        self.shared_plan()
+        self.plan.update(trading_proxy='lax/HY2', mihomo_main_policy='daily', social_services=['youtube'])
+        self.save_plan()
+        self.assertEqual(self.generate(), 0)
+        clients = ('stash', 'mihomo')
+        old = {target: yaml.safe_load(self.output(target=target).read_text()) for target in clients}
+        self.plan['social_services'].extend(['x', 'grok'])
+        self.save_plan()
+        self.assertEqual(self.generate(), 0)
+        expected = {'x.com', 'twitter.com', 'twimg.com', 't.co', 'grok.com', 'api.x.ai'}
+        for target in clients:
+            with self.subTest(client=target):
+                new = yaml.safe_load(self.output(target=target).read_text())
+                self.assertEqual({k: v for k, v in new.items() if k != 'rules'},
+                                 {k: v for k, v in old[target].items() if k != 'rules'})
+                for domain in expected:
+                    rules = [line for line in new['rules'] if line.split(',')[1:2] == [domain]]
+                    self.assertEqual(len(rules), 1)
+                    self.assertTrue(rules[0].endswith(',' + aggregate.SOCIAL), domain)
+                omit_app_rules = lambda data: [r for r in data['rules'] if r.split(',')[1] not in expected]
+                self.assertEqual(omit_app_rules(new), omit_app_rules(old[target]))
+                self.assertIn('DOMAIN-SUFFIX,x.ai,' + aggregate.AI, new['rules'])
+                self.assertIn('DOMAIN-SUFFIX,grokipedia.com,' + aggregate.AI, new['rules'])
+
     def test_shared_plan_defaults_to_two_clients_without_device_labels(self):
         # Given one existing identity, both clients share nodes but not their schema/files.
         self.shared_plan()
