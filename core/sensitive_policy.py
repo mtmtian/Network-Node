@@ -6,7 +6,7 @@ import re
 DATA = Path(__file__).with_name('sensitive-services.json')
 
 
-def domain_rules(group, *, service_name=None):
+def domain_rules(group, *, service_name=None, suffix_exits=None):
     services = json.loads(DATA.read_text())
     selected = services.values() if service_name is None else (services[service_name],)
     seen = set()
@@ -27,7 +27,8 @@ def domain_rules(group, *, service_name=None):
                 if (kind, domain) in seen:
                     raise ValueError('敏感服务域名重复')
                 seen.add((kind, domain))
-                lines.append(f'  - {kind},{domain},{group}')
+                destination = (suffix_exits or {}).get(domain, group) if kind == 'DOMAIN-SUFFIX' else group
+                lines.append(f'  - {kind},{domain},{destination}')
     return '\n'.join(lines)
 
 

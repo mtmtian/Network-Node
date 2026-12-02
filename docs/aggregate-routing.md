@@ -107,7 +107,7 @@ python3 aggregate.py render --profile routing
 
 已配置 `trading_proxy` 的主配置可额外设置 `"social_services": ["youtube", "telegram", "threads"]`。两端会为所列服务生成独立的「💬 社媒」组，默认选择同一个日本节点，也可手动选择「普通海外」。YouTube Music 使用现有 YouTube 专用域名，Telegram 复用已有域名和公网网段，Threads 复用固定版本的专用规则集。
 
-Threads 可单独选入本组。共享 Meta 资源、AI、登录依赖、规则下载和未匹配流量继续遵守原规则。X 和站内 Grok 共用域名，保留原路由。社媒组与交易组分享同一个节点的带宽和流量。
+Threads 可单独选入本组。共享 Meta 资源、其他 AI、通用登录依赖、规则下载和未匹配流量继续遵守原规则。可另外启用 `x` 和 `grok`。X 与站内 Grok 共用 `x.com`，启用 `x` 时两者的请求都会跟随该域名。启用 `grok` 会额外分流 `grok.com` 和 `api.x.ai`，保留其他 `x.ai` 子域与 Grokipedia 的原有规则。社媒组与交易组分享同一个节点的带宽和流量。
 
 ## 按主配置节点生成单服务器文件
 

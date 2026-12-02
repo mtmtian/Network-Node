@@ -15,7 +15,7 @@ import tempfile
 
 from client_output import atomic_write, write_outputs
 from client_policy import adapt_config, protect_lightpanda
-from aggregate_daily import daily_sections, OVERSEAS_DNS
+from aggregate_daily import daily_sections, OVERSEAS_DNS, X_SUFFIXES
 from aggregate_balanced import (
     sections as balanced_sections, additional_google_web_rules, google_ai_rules, google_web_rules,
     STUDIO_BACKENDS,
@@ -36,7 +36,9 @@ MANUAL = '🔧 手动选择'
 OVERSEAS = '🌐 普通海外'
 TRADING = '📈 交易'
 SOCIAL = '💬 社媒'
-SOCIAL_SERVICES = {'youtube', 'telegram', 'threads'}
+SOCIAL_SERVICES = {'youtube', 'telegram', 'threads', 'x', 'grok'}
+GROK_SUFFIX = 'grok.com'
+GROK_API = 'api.x.ai'
 CN = '🇨🇳 国内流量'
 APPLE = '🍎 Apple 基础服务'
 ADS = '🛑 屏蔽流量'
@@ -104,7 +106,7 @@ def load_plan(root, profile):
     if (not isinstance(social, list)
             or any(not isinstance(name, str) or name not in SOCIAL_SERVICES for name in social)
             or len(social) != len(set(social))):
-        raise ValueError('social_services 只接受不重复的 youtube、telegram、threads')
+        raise ValueError('social_services 只接受不重复的 youtube、telegram、threads、x、grok')
     if social and trading is None:
         raise ValueError('社媒分流需要指定 trading_proxy')
     shared = {'sources', 'sensitive', 'credential_identity'}
@@ -280,6 +282,8 @@ def groups(nodes, sensitive, target, *, daily=False, google_default=None, tradin
 def dns_policy(rules, *, daily=False, general_dns=None, pinned_google_ai=False):
     """Route resolver endpoints through the same sensitive or domestic policy."""
     policies = {}
+    social_dns = dict.fromkeys(X_SUFFIXES, AI if daily else None)
+    social_dns.update({GROK_SUFFIX: AI, GROK_API: None})
     policies_used = (AI, SENSITIVE, OVERSEAS, APPLE) if daily else (
         (AI, SENSITIVE, OVERSEAS) if general_dns else (AI, SENSITIVE))
     for line in rules.splitlines():
@@ -288,7 +292,11 @@ def dns_policy(rules, *, daily=False, general_dns=None, pinned_google_ai=False):
         fields = line[4:].split(',')
         if len(fields) < 3:
             continue
-        policy = OVERSEAS if fields[2] in (TRADING, SOCIAL) else fields[2]
+        policy = fields[2]
+        if policy == TRADING:
+            policy = OVERSEAS
+        elif policy == SOCIAL:
+            policy = social_dns.get(fields[1], OVERSEAS)
         if policy not in policies_used:
             continue
         if fields[0] == 'DOMAIN':
@@ -355,8 +363,15 @@ def compose(profile, device, target, nodes, sensitive, *, main_policy='strict', 
         service_groups=service_groups)
     providers += '\n' + ordinary_provider_text
     labels = dict(AI=AI, SENSITIVE=SENSITIVE, OVERSEAS=OVERSEAS, CN=CN, APPLE=APPLE, ADS=ADS)
+    social_app_rules = []
+    if 'x' in social_services and not daily:
+        social_app_rules.extend(f'  - DOMAIN-SUFFIX,{domain},{SOCIAL}\n' for domain in X_SUFFIXES)
+    if 'grok' in social_services:
+        social_app_rules.append(f'  - DOMAIN,{GROK_API},{SOCIAL}\n')
+    sensitive_overrides = {GROK_SUFFIX: SOCIAL} if 'grok' in social_services else None
     values = labels | dict(
-        APP_RULES=app_rules(target, device, AI), SENSITIVE_RULES=domain_rules(AI),
+        APP_RULES=app_rules(target, device, AI),
+        SOCIAL_APP_RULES=''.join(social_app_rules), SENSITIVE_RULES=domain_rules(AI, suffix_exits=sensitive_overrides),
         META_RULES='\n'.join(f'  - DOMAIN-SUFFIX,{d},{AI}' for d in META_DOMAINS),
         BUSINESS_RULES='\n'.join(f'  - DOMAIN-SUFFIX,{d},{SENSITIVE}' for d in BUSINESS_DOMAINS),
         # Preserve the previous exclusion of whole branded TLD namespaces.
@@ -367,7 +382,8 @@ def compose(profile, device, target, nodes, sensitive, *, main_policy='strict', 
                   SIRI_RULE='', RELAY_RULES='', APPLE_RULES='', CN_IP_RULES='',
                   DOWNLOAD_POLICY=SENSITIVE, RELAY_POLICY=SENSITIVE, FINAL_POLICY=SENSITIVE)
     if daily:
-        values.update(daily_sections(AI, SENSITIVE, OVERSEAS, APPLE, CN))
+        values.update(daily_sections(AI, SENSITIVE, OVERSEAS, APPLE, CN,
+                                     x_proxy=SOCIAL if 'x' in social_services else None))
         if google_proxy is None:
             values['ADDITIONAL_AI_RULES'] = google_ai_rules(AI) + '\n' + values['ADDITIONAL_AI_RULES']
     if balanced:

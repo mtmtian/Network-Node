@@ -176,12 +176,38 @@ class AggregateTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, '需要指定 trading_proxy'):
             self.generate()
         self.plan['trading_proxy'] = 'lax/HY2'
-        for invalid in (['grok'], ['youtube', 'youtube'], [['telegram']], 'telegram'):
+        for invalid in (['facebook'], ['youtube', 'youtube'], [['telegram']], 'telegram'):
             with self.subTest(invalid=invalid):
                 self.plan['social_services'] = invalid
                 self.save_plan()
                 with self.assertRaisesRegex(ValueError, 'social_services'):
                     self.generate()
+
+    @unittest.skipIf(yaml is None, 'PyYAML required')
+    def test_x_and_grok_opt_in_changes_only_their_app_destinations(self):
+        self.shared_plan()
+        self.plan.update(trading_proxy='lax/HY2', mihomo_main_policy='daily', social_services=['youtube'])
+        self.save_plan()
+        self.assertEqual(self.generate(), 0)
+        clients = ('stash', 'mihomo')
+        old = {target: yaml.safe_load(self.output(target=target).read_text()) for target in clients}
+        self.plan['social_services'].extend(['x', 'grok'])
+        self.save_plan()
+        self.assertEqual(self.generate(), 0)
+        expected = {'x.com', 'twitter.com', 'twimg.com', 't.co', 'grok.com', 'api.x.ai'}
+        for target in clients:
+            with self.subTest(client=target):
+                new = yaml.safe_load(self.output(target=target).read_text())
+                self.assertEqual({k: v for k, v in new.items() if k != 'rules'},
+                                 {k: v for k, v in old[target].items() if k != 'rules'})
+                for domain in expected:
+                    rules = [line for line in new['rules'] if line.split(',')[1:2] == [domain]]
+                    self.assertEqual(len(rules), 1)
+                    self.assertTrue(rules[0].endswith(',' + aggregate.SOCIAL), domain)
+                omit_app_rules = lambda data: [r for r in data['rules'] if r.split(',')[1] not in expected]
+                self.assertEqual(omit_app_rules(new), omit_app_rules(old[target]))
+                self.assertIn('DOMAIN-SUFFIX,x.ai,' + aggregate.AI, new['rules'])
+                self.assertIn('DOMAIN-SUFFIX,grokipedia.com,' + aggregate.AI, new['rules'])
 
     def test_shared_plan_defaults_to_two_clients_without_device_labels(self):
         # Given one existing identity, both clients share nodes but not their schema/files.
