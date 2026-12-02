@@ -129,6 +129,60 @@ class AggregateTest(unittest.TestCase):
                     self.generate()
                 self.assertFalse(self.output().exists())
 
+    @unittest.skipIf(yaml is None, 'PyYAML required')
+    def test_social_services_reuse_trading_node_without_changing_ai_or_overseas(self):
+        self.shared_plan()
+        self.plan.update(trading_proxy='lax/HY2', standalone=True, mihomo_main_policy='daily',
+                         mihomo_google_ai_exits={'agy': 'cstone/Reality', 'default': 'cstone/Reality'},
+                         stash_google_ai_proxy='cstone/Reality', google_ai_select=True)
+        self.save_plan()
+        self.assertEqual(self.generate(), 0)
+        clients = ('stash', 'mihomo')
+        old = {target: yaml.safe_load(self.output(target=target).read_text()) for target in clients}
+        self.plan['social_services'] = ['youtube', 'telegram', 'threads']
+        self.save_plan()
+        self.assertEqual(self.generate(), 0)
+
+        catalog = json.loads(ordinary_policy.DATA.read_text())
+        selected = {'ordinary-threads'}
+        for name in ('youtube', 'telegram'):
+            selected.update(value for field in ('domains', 'suffixes', 'ip_cidrs') for value in catalog[name][field])
+        for target in clients:
+            with self.subTest(client=target):
+                path = self.output(target=target)
+                new = yaml.safe_load(path.read_text())
+                social = next(group for group in new['proxy-groups'] if group['name'] == aggregate.SOCIAL)
+                self.assertEqual(social['proxies'], ['lax/HY2', aggregate.OVERSEAS])
+                self.assertEqual([g for g in new['proxy-groups'] if g != social], old[target]['proxy-groups'])
+                self.assertEqual(new['proxies'], old[target]['proxies'])
+                self.assertEqual(new['rule-providers'], old[target]['rule-providers'])
+                self.assertEqual(new['dns'], old[target]['dns'])
+                expected = []
+                for row in old[target]['rules']:
+                    fields = row.split(',')
+                    if len(fields) > 2 and fields[1] in selected and fields[2] == aggregate.OVERSEAS:
+                        fields[2] = aggregate.SOCIAL
+                    expected.append(','.join(fields))
+                self.assertEqual(new['rules'], expected)
+                self.assertEqual({r.split(',')[1] for r in new['rules'] if r.split(',')[2:3] == [aggregate.SOCIAL]},
+                                 selected)
+                standalone = yaml.safe_load((path.parent / 'routing-cstone.yaml').read_text())
+                self.assertNotIn(aggregate.SOCIAL, {g['name'] for g in standalone['proxy-groups']})
+
+    def test_social_services_require_known_names_and_trading_proxy(self):
+        self.shared_plan()
+        self.plan['social_services'] = ['youtube']
+        self.save_plan()
+        with self.assertRaisesRegex(ValueError, '需要指定 trading_proxy'):
+            self.generate()
+        self.plan['trading_proxy'] = 'lax/HY2'
+        for invalid in (['grok'], ['youtube', 'youtube'], [['telegram']], 'telegram'):
+            with self.subTest(invalid=invalid):
+                self.plan['social_services'] = invalid
+                self.save_plan()
+                with self.assertRaisesRegex(ValueError, 'social_services'):
+                    self.generate()
+
     def test_shared_plan_defaults_to_two_clients_without_device_labels(self):
         # Given one existing identity, both clients share nodes but not their schema/files.
         self.shared_plan()

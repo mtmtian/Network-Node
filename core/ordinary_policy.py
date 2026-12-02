@@ -22,7 +22,7 @@ def domain_overlap(kind, value, protected_kind, protected_value):
             or (protected_kind == 'DOMAIN-SUFFIX' and value.endswith('.' + protected_value)))
 
 
-def ordinary_rules(group, protected, *, trading=None):
+def ordinary_rules(group, protected, *, service_groups=None):
     """Compile a reviewed catalog, rejecting broad clouds and sensitive overlap."""
     services = json.loads(DATA.read_text())
     if not isinstance(services, dict) or not services:
@@ -31,7 +31,7 @@ def ordinary_rules(group, protected, *, trading=None):
     for name, service in services.items():
         if not isinstance(service, dict) or set(service) != {'domains', 'suffixes', 'ip_cidrs'}:
             raise ValueError('普通海外服务需要 domains、suffixes、ip_cidrs')
-        destination = trading if trading and name in {'ibkr', 'tradingview'} else group
+        destination = (service_groups or {}).get(name, group)
         for field, kind in (('domains', 'DOMAIN'), ('suffixes', 'DOMAIN-SUFFIX'), ('ip_cidrs', 'IP-CIDR')):
             if not isinstance(service[field], list):
                 raise ValueError('普通海外清单字段必须为列表')
@@ -62,7 +62,7 @@ def ordinary_rules(group, protected, *, trading=None):
     return '\n'.join(lines) + '\n'
 
 
-def ordinary_providers(group, *, target, download_proxy):
+def ordinary_providers(group, *, target, download_proxy, service_groups=None):
     """Reference reviewed, immutable upstream sets; rendering stays offline."""
     manifest = json.loads(RULESETS.read_text())
     if (not isinstance(manifest, dict) or set(manifest) != {'revision', 'categories'}
@@ -90,5 +90,6 @@ def ordinary_providers(group, *, target, download_proxy):
                              '    type: http\n    behavior: domain\n    format: mrs\n'
                              f'    url: {url}\n    interval: 86400\n'
                              + (f'    proxy: {download_proxy}\n' if target == 'mihomo' else ''))
-            rules.append(f'  - RULE-SET,{name},{group}')
+            destination = (service_groups or {}).get(service, group)
+            rules.append(f'  - RULE-SET,{name},{destination}')
     return '\n'.join(providers), '\n'.join(rules) + '\n'
