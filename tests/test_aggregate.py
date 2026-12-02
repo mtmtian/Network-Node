@@ -84,7 +84,7 @@ class AggregateTest(unittest.TestCase):
         self.save_plan()
 
     @unittest.skipIf(yaml is None, 'PyYAML required')
-    def test_trading_server_is_only_used_for_ibkr_and_tradingview(self):
+    def test_trading_node_can_be_selected_manually_without_entering_auto_or_ai_groups(self):
         self.shared_plan()
         self.plan.update(standalone=True, mihomo_main_policy='daily',
                          mihomo_google_ai_exits={'agy': 'cstone/Reality', 'default': 'cstone/Reality'},
@@ -109,7 +109,10 @@ class AggregateTest(unittest.TestCase):
                 self.assertEqual(new['proxies'][-1]['name'], 'jptri/HY2')
                 trade = next(g for g in new['proxy-groups'] if g['name'] == aggregate.TRADING)
                 self.assertEqual(trade['proxies'], ['jptri/HY2', aggregate.OVERSEAS])
-                self.assertEqual([g for g in new['proxy-groups'] if g != trade], old[target]['proxy-groups'])
+                expected_groups = old[target]['proxy-groups']
+                manual = next(g for g in expected_groups if g['name'] == aggregate.MANUAL)
+                manual['proxies'].append('jptri/HY2')
+                self.assertEqual([g for g in new['proxy-groups'] if g != trade], expected_groups)
                 expected = [r.rsplit(',', 1)[0] + ',' + aggregate.TRADING
                             if r.split(',')[1] in pinned else r for r in old[target]['rules']]
                 self.assertEqual(new['rules'], expected)
@@ -117,6 +120,7 @@ class AggregateTest(unittest.TestCase):
                 self.assertFalse((path.parent / 'routing-jptri.yaml').exists())
                 standalone = yaml.safe_load((path.parent / 'routing-cstone.yaml').read_text())
                 self.assertNotIn(aggregate.TRADING, {g['name'] for g in standalone['proxy-groups']})
+                self.assertNotIn('jptri/HY2', {p['name'] for p in standalone['proxies']})
 
     def test_invalid_trading_outlet_does_not_render(self):
         self.shared_plan()

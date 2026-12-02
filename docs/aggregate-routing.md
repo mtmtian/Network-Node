@@ -99,7 +99,7 @@ python3 aggregate.py render --profile routing
 
 在汇总计划的 `sources` 加入独立服务器，再设置可选的 `"trading_proxy": "jptri/HY2"`。主配置会出现「📈 交易」策略组，默认选此节点，也可以手动选回「普通海外」。两端都会将现有 IBKR、TradingView 域名清单指向该组。使用 `trading_proxy` 的服务器别名必须独立于敏感服务和 Google AI。
 
-这个服务器只向主配置提供指定节点。普通测速、手动选择、AI 策略组和原有单服务器文件继续使用原节点。未配置 `trading_proxy` 时，IBKR 和 TradingView 继续走普通海外。规则覆盖以现有域名清单为准，独立 TWS 若连接其他地址，仍按原规则匹配。
+这个服务器只向主配置提供指定节点。「🔧 手动选择」可以选该节点，普通测速、AI 策略组和原有单服务器文件继续使用原节点。未配置 `trading_proxy` 时，IBKR 和 TradingView 继续走普通海外。规则覆盖以现有域名清单为准，独立 TWS 若连接其他地址，仍按原规则匹配。
 
 当前交易候选使用 ACEBGP 日本 JP-TRI-Plus（Debian 13、100 Mbps、每月 1 TB），本地服务器配置名为 `acebgp-jp-tri`，汇总别名为 `jptri`。账号、SSH 密钥、实例地址和客户端凭据由本地服务器配置保存。
 

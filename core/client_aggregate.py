@@ -276,7 +276,7 @@ def groups(nodes, sensitive, target, *, daily=False, google_default=None, tradin
     return ('proxy-groups:\n' + ''.join(group(n, 'select', options, target) for n, options in selections)
             + group(SENSITIVE, 'select' if daily else 'fallback', sensitive, target)
             + group(AUTO, 'url-test', auto, target)
-            + group(MANUAL, 'select', general_nodes, target))
+            + group(MANUAL, 'select', nodes, target))
 
 
 def dns_policy(rules, *, daily=False, general_dns=None, pinned_google_ai=False):
