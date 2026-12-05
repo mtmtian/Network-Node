@@ -175,7 +175,6 @@ class AggregateBalancedTest(unittest.TestCase):
             main = expected[f'{target}/routing.yaml']
             main['proxy-groups'].insert(1, {
                 'name': '✨ Google AI', 'type': 'select',
-                'icon': 'https://www.gstatic.com/images/branding/product/2x/googleg_48dp.png',
                 'proxies': ['cstone/Reality', 'gcloud/Reality', 'gcloud/CDN', 'lax/Reality'],
             })
             self.assertIn('DOMAIN,flow.google.com,cstone/Reality', main['rules'])
