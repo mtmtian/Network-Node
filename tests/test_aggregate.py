@@ -122,6 +122,21 @@ class AggregateTest(unittest.TestCase):
                 self.assertNotIn(aggregate.TRADING, {g['name'] for g in standalone['proxy-groups']})
                 self.assertNotIn('jptri/HY2', {p['name'] for p in standalone['proxies']})
 
+    @unittest.skipIf(yaml is None, 'PyYAML required')
+    def test_trading_anytls_with_social_hy2_and_manual_alternatives(self):
+        self.shared_plan()
+        self.plan.update(trading_proxy='lax/AnyTLS', social_services=['telegram'],
+                         social_protocol='HY2', trading_manual_alternatives=True)
+        self.save_plan()
+        self.assertEqual(self.generate(), 0)
+        for target in ('stash', 'mihomo'):
+            cfg = yaml.safe_load(self.output(target=target).read_text())
+            groups = {g['name']: g['proxies'] for g in cfg['proxy-groups']}
+            self.assertEqual(groups[aggregate.TRADING][0], 'lax/AnyTLS')
+            self.assertEqual(groups[aggregate.SOCIAL][0], 'lax/HY2')
+            self.assertIn('lax/Reality', groups[aggregate.MANUAL])
+            self.assertFalse(any(n.startswith('lax/') for n in groups[aggregate.AUTO]))
+
     def test_invalid_trading_outlet_does_not_render(self):
         self.shared_plan()
         for proxy, error in (('cstone/HY2', '独立'), ('lax/CDN', '不在主配置中'),

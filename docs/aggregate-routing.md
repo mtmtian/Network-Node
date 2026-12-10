@@ -193,3 +193,5 @@ python3 -m unittest discover -s tests -p 'test_aggregate*.py'
 ```
 
 `test_aggregate_runtime.py` 使用真实 Mihomo、回环 HTTP 出口和确定性规则集夹具，验证敏感域名优先于国内与普通清单、国内/局域网直连、清单内服务使用测速出口、未知域名与非白名单 `.cn` 使用敏感兜底。夹具让测速组选中 BACKUP、敏感主备仍选 PRIMARY，以实际响应区分两种出口；同时覆盖 Google 共享域及伪装成 YouTube 的域名。域名直连使用受控 NXDOMAIN 和内核日志验证路由选择，不外连真实站点。测试还将兜底故意改为 DIRECT，确认能识别错误。设置 `ORDINARY_RULESET_DIR` 指向固定提交的完整 MRS 文件目录（以服务名命名）时，测试用真实上游数据并从控制接口核对全部规则集已加载；未设置时使用最小离线规则集夹具。另以真实 HTTP 404 验证普通规则无缓存时回到敏感兜底。它不启用 TUN，不改系统代理，不证明真实节点连通性、UDP 转发或 Stash/iPhone 的实际运行状态。
+
+交易和社媒可在同一台服务器上分别选协议。例如 `trading_proxy: jptri/AnyTLS` 搭配 `social_protocol: HY2`。省略 `social_protocol` 时社媒沿用交易节点。设置 `trading_manual_alternatives: true` 后，该服务器可用的 Reality、HY2 和 AnyTLS 也会出现在手动选择中。

@@ -108,6 +108,12 @@ def load_plan(root, profile):
         raise ValueError('social_services 只接受不重复的 youtube、telegram、threads、x、grok')
     if social and trading is None:
         raise ValueError('社媒分流需要指定 trading_proxy')
+    alternatives = plan.pop('trading_manual_alternatives', False)
+    if not isinstance(alternatives, bool) or (alternatives and not trading):
+        raise ValueError('交易备选协议需要 trading_proxy 和布尔开关')
+    social_protocol = plan.pop('social_protocol', None)
+    if social_protocol is not None and (not social or social_protocol not in ('HY2', 'Reality', 'AnyTLS', 'CDN')):
+        raise ValueError('social_protocol 需要有效协议与已启用的社媒分流')
     shared = {'sources', 'sensitive', 'credential_identity'}
     legacy = {'sources', 'sensitive', 'devices', 'client'}
     snapshot = {'snapshot', 'sensitive'}
@@ -146,6 +152,8 @@ def load_plan(root, profile):
     plan['stash_google_ai_proxy'] = stash_proxy
     plan['google_ai_select'] = google_select
     plan['trading_proxy'] = trading
+    plan['social_protocol'] = social_protocol
+    plan['trading_manual_alternatives'] = alternatives
     plan['social_services'] = social
     devices = plan['devices']
     if (not isinstance(devices, list) or not devices
@@ -256,8 +264,9 @@ def group(name, kind, proxies, target):
 
 
 def groups(nodes, sensitive, target, *, daily=False, google_default=None, trading_proxy=None,
-           social_enabled=False):
-    general_nodes = [name for name in nodes if name != trading_proxy]
+           social_proxy=None):
+    prefix = trading_proxy.partition('/')[0] + '/' if trading_proxy else None
+    general_nodes = [name for name in nodes if not prefix or not name.startswith(prefix)]
     auto = [name for name in general_nodes if not name.endswith('/Reality-WARP')]
     selections = [(AI, [SENSITIVE])]
     if google_default is not None:
@@ -265,8 +274,8 @@ def groups(nodes, sensitive, target, *, daily=False, google_default=None, tradin
         selections.append((GOOGLE_AI, [google_default, *other_nodes]))
     if trading_proxy:
         selections.append((TRADING, [trading_proxy, OVERSEAS]))
-    if social_enabled:
-        selections.append((SOCIAL, [trading_proxy, OVERSEAS]))
+    if social_proxy:
+        selections.append((SOCIAL, [social_proxy, OVERSEAS]))
     selections.extend([(OVERSEAS, [AUTO, SENSITIVE, MANUAL]), (CN, ['DIRECT', SENSITIVE, MANUAL]),
                        (APPLE, ['DIRECT', OVERSEAS, SENSITIVE] if daily else [SENSITIVE, MANUAL]),
                        (ADS, ['REJECT', SENSITIVE, MANUAL, 'DIRECT'])])
@@ -319,7 +328,7 @@ def dns_policy(rules, *, daily=False, general_dns=None, pinned_google_ai=False):
 
 
 def compose(profile, device, target, nodes, sensitive, *, main_policy='strict', agy_proxy=None, split=None,
-            stash_proxy=None, google_select=False, trading_proxy=None, social_services=()):
+            stash_proxy=None, google_select=False, trading_proxy=None, social_services=(), social_proxy=None):
     daily = target == 'mihomo' and main_policy == 'daily'
     balanced = target == 'mihomo' and main_policy == 'balanced'
     if agy_proxy is not None and (agy_proxy not in nodes or agy_proxy not in sensitive):
@@ -432,7 +441,7 @@ def compose(profile, device, target, nodes, sensitive, *, main_policy='strict', 
             '    - ::1/128\n    - fc00::/7\n    - fe80::/10\n'
             '  dns-hijack:\n')
     group_text = groups(nodes, sensitive, target, daily=daily or balanced, google_default=google_default,
-                        trading_proxy=trading_proxy, social_enabled=bool(social_services))
+                        trading_proxy=trading_proxy, social_proxy=(social_proxy or trading_proxy) if social_services else None)
     config = (header + '\n\nproxies:\n' + '\n'.join(nodes.values()) + '\n'
               + group_text + 'rule-providers:\n' + providers + '\nrules:\n' + rules)
     return protect_lightpanda(config, target)
@@ -498,19 +507,31 @@ def generate(root, profile, *, target=None, check=False, publish_to=None):
             rendered = {}
             for device, available in nodes.items():
                 general_nodes = available
+                social_proxy = None
                 if trading:
                     if trading not in available:
                         raise ValueError('指定的交易节点不在主配置中')
                     prefix = trading.split('/', 1)[0] + '/'
                     general_nodes = {name: block for name, block in available.items()
                                      if not name.startswith(prefix)}
-                    available = general_nodes | {trading: available[trading]}
+                    selected = {trading: available[trading]}
+                    if plan.get('social_protocol'):
+                        social_proxy = prefix + plan['social_protocol']
+                        if social_proxy not in available:
+                            raise ValueError('指定的社媒节点不在主配置中')
+                        selected[social_proxy] = available[social_proxy]
+                    if plan.get('trading_manual_alternatives'):
+                        for protocol in ('Reality', 'HY2', 'AnyTLS'):
+                            name = prefix + protocol
+                            if name in available:
+                                selected[name] = available[name]
+                    available = general_nodes | selected
                 shared = 'credential_identity' in plan
                 filename = f'{profile}.yaml' if shared else f'{profile}-{device}.yaml'
                 text = compose(profile, 'mac' if shared else device, client, available, plan['sensitive'],
                                main_policy=plan['mihomo_main_policy'], agy_proxy=plan['mihomo_agy_proxy'],
                                split=split, stash_proxy=stash_proxy, google_select=plan['google_ai_select'],
-                               trading_proxy=trading, social_services=plan['social_services'])
+                               trading_proxy=trading, social_services=plan['social_services'], social_proxy=social_proxy)
                 if shared:
                     text = text.replace('# Network-Node config — device: mac', '# Network-Node shared client config', 1)
                 rendered[directory / filename] = text
