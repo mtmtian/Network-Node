@@ -107,10 +107,21 @@
       "grokipedia.com",
       "x.ai",
       "openrouter.ai",
-      "huggingface.co"
+      "huggingface.co",
+      "sora.com",
+      "poe.com",
+      "labs.google",
+      "jules.google.com",
+      "character.ai",
+      "suno.com",
+      "ideogram.ai",
+      "openai.azure.com"
     ],
     "domains": [
-      "notebooklm-pa.googleapis.com"
+      "notebooklm-pa.googleapis.com",
+      "pplx-res.cloudinary.com",
+      "openaiapi-site.azureedge.net",
+      "api.together.xyz"
     ]
   },
   "vertex_ai": {

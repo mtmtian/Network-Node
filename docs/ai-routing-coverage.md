@@ -52,6 +52,17 @@ AI 动态集合继续复用 MetaCubeX `category-ai-!cn`；少量必须优先保�
 
 本次核对的 [MetaCubeX 动态 AI 集合](https://github.com/MetaCubeX/meta-rules-dat/blob/meta/geo/geosite/category-ai-%21cn.list)已含这三个域名。仍保留每 86400 秒更新；静态锚点减少首次下载或缓存异常时对动态源的依赖。没有刷新前后证据，不能把此前 Muse 的路由疑问归因为社区更新延迟。规则生成与测试不代表现役客户端已重新加载，也不保证 Grok Bot 访问的第三方网站都走同一出口。
 
+## 2026-12-15：覆盖缺口补充
+
+`core/sensitive-services.json` 的 `additional_ai` 补入以下明确的 AI 主机，两种客户端都路由到「AI / Meta 服务」（经敏感服务主备），并同步生成敏感 DNS 策略：
+
+| 类型 | 主机 |
+|---|---|
+| 后缀（含子域） | `sora.com`、`poe.com`、`labs.google`、`jules.google.com`、`character.ai`、`suno.com`、`ideogram.ai`、`openai.azure.com` |
+| 精确主机 | `pplx-res.cloudinary.com`、`openaiapi-site.azureedge.net`、`api.together.xyz` |
+
+这些来自覆盖报告中的缺口，按产品域名或租户后缀添加。Azure OpenAI 只收 `openai.azure.com` 租户后缀，不接管整个 `azure.com`、`azureedge.net`；Cloudinary 与 Together 只收列出的单个主机，不接管 `cloudinary.com`、`together.xyz` 整个域。仍不收录 `google.com`、`googleapis.com`、`ggpht.com`、`github.com` 等共享根域。Google AI 继续跟随敏感服务（Stash 与 Mihomo 的 strict、daily、balanced 一致），Grok 与 `x.ai` 保持走 AI，X 域名上的 Grok 跟随 X；`grok` 已不再是社媒选项，计划里写它会报错。
+
 ## 仍然存在的限制
 
 动态 AI MRS 集合与 DNS geosite 分别更新，可能短期不同步；静态清单保证已列出的必要域名，不承诺覆盖所有 AI、第三方登录、插件、自建 API、新增地区或临时 CDN。Azure OpenAI 与 AWS Bedrock 的所有租户/地区尚未穷举，避免为补 AI 而接管整个公有云。出现具体问题时用连接记录核对域名、进程、规则和实际出口。
