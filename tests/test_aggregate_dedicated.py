@@ -165,7 +165,7 @@ class DedicatedPoolsTest(DedicatedFixture):
         kinds = {'reality': {'type': 'vless', 'reality-opts': {'public-key': 'placeholder-key'}},
                  'skipping': {'type': 'hysteria2', 'skip-cert-verify': True},
                  'pinned': {'type': 'hysteria2', 'skip-cert-verify': True, 'fingerprint': 'aa'},
-                 'checked': {'type': 'vless', 'skip-cert-verify': False}}
+                 'checked': {'type': 'vless', 'tls': True, 'skip-cert-verify': False}}
         for form in ('block', 'json'):
             def node(name, host, kind):
                 fields = dict(kinds[kind])
@@ -569,9 +569,60 @@ class DedicatedPoolsTest(DedicatedFixture):
                         self.assertEqual(first_hit(cfg['rules'], host), aggregate.AI, host)
                     if (policy, target) in (('strict', 'stash'), ('strict', 'mihomo')):
                         strict_rules[target] = google_rules(cfg)
-        # Strict Mihomo carries the very same static Google AI rules as Stash.
+        # Strict Mihomo carries the very same Google AI host rules as Stash; it adds only the agy / Antigravity
+        # process rules, which test_google_follow_sends_agy_and_antigravity_processes_to_ai_in_every_mihomo_policy covers.
         self.assertTrue(strict_rules['stash'])
         self.assertEqual(strict_rules['mihomo'], strict_rules['stash'])
+
+    def test_google_follow_sends_agy_and_antigravity_processes_to_ai_in_every_mihomo_policy(self):
+        # Given Google AI follows sensitive, which routes the Google AI processes to the AI group
+        process_rules = [
+            f'AND,((PROCESS-NAME,agy_acp_server.par),(DOMAIN-SUFFIX,googleapis.com)),{aggregate.AI}',
+            f'AND,((PROCESS-NAME,localharness_external),(DOMAIN-SUFFIX,googleapis.com)),{aggregate.AI}',
+            f'AND,((PROCESS-NAME,agy),(DOMAIN-SUFFIX,googleapis.com)),{aggregate.AI}',
+            f'AND,((PROCESS-PATH,/Applications/Antigravity.app/Contents/Resources/bin/language_server),'
+            f'(DOMAIN-SUFFIX,googleapis.com)),{aggregate.AI}']
+        hosts = ('geminiweb-pa.clients6.google.com', 'alkalimakersuite-pa.clients6.google.com',
+                 'waa-pa.clients6.google.com', 'people-pa.clients6.google.com')
+        ai_dns = ['https://1.1.1.1/dns-query', 'https://1.0.0.1/dns-query']
+        for policy in ('strict', 'daily', 'balanced'):
+            shutil.rmtree(self.fixture.root / 'clash-configs', ignore_errors=True)
+            self.fixture.plan.update(mihomo_main_policy=policy, unmatched_overseas=True, google_ai_follow_sensitive=True)
+            self.fixture.save_plan()
+            # When both clients render
+            for target, cfg in self.render().items():
+                with self.subTest(policy=policy, client=target):
+                    found = [r for r in cfg['rules'] if r.startswith('AND,((PROCESS-') and '(DOMAIN-SUFFIX,googleapis.com))' in r]
+                    # Then Mihomo carries the four process rules in every policy and Stash, which has no process matching, none
+                    self.assertEqual(found, process_rules if target == 'mihomo' else [])
+                    for host in hosts:
+                        self.assertEqual(first_hit(cfg['rules'], host), aggregate.AI, host)
+                        self.assertEqual(cfg['dns']['nameserver-policy'].get(host), ai_dns, host)
+                    self.assertEqual(cfg['rules'][-1], f'MATCH,{aggregate.OVERSEAS}')
+
+    def test_unmatched_overseas_must_be_a_boolean_when_present(self):
+        for policy in ('strict', 'daily', 'balanced'):
+            for value in (None, 'true', 'false', 0, 1, [], {}):
+                with self.subTest(policy=policy, value=value):
+                    self.fixture.plan.update(mihomo_main_policy=policy, unmatched_overseas=value)
+                    self.fixture.save_plan()
+                    with self.assertRaisesRegex(ValueError, 'unmatched_overseas 必须为布尔值'):
+                        self.fixture.generate()
+                    self.assert_not_written()
+
+    def test_a_main_file_with_trading_and_social_groups_cannot_be_imported_as_a_snapshot(self):
+        # Given the production intent, whose main file holds the trading and social groups (a daily Mihomo file is no source at all)
+        self.fixture.plan['mihomo_main_policy'] = 'strict'
+        self.fixture.save_plan()
+        self.render()
+        for target in CLIENTS:
+            with self.subTest(client=target):
+                name = f'main-{target}'
+                # When it is imported as a snapshot, Then the import refuses before creating anything, naming no address
+                with self.assertRaisesRegex(ValueError, f'专用分组「{aggregate.TRADING}」') as caught:
+                    fixtures.import_snapshot(self.fixture.root, name, self.fixture.output(target=target))
+                self.assertNotIn('203.0.113', str(caught.exception))
+                self.assertFalse((self.fixture.root / 'profiles' / name).exists())
 
     def test_grok_is_not_a_social_service_and_its_domains_stay_with_ai(self):
         self.fixture.plan['social_services'] = ['youtube', 'grok']
