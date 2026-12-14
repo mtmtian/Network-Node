@@ -36,7 +36,7 @@ class AggregateDailyTest(unittest.TestCase):
                 self.assertEqual(before[name], after[name], name)
         main = after['mihomo/routing.yaml']
         self.assertEqual(main['proxies'], before['mihomo/routing.yaml']['proxies'])
-        self.assertEqual(len(main['rules']), 429 + len(fixtures.GOOGLE_WEB_NEW_RULES))
+        self.assertEqual(len(main['rules']), 429 + len(fixtures.GOOGLE_WEB_NEW_RULES) + len(fixtures.IBKR_GATEWAY_RULES))
         self.assertEqual(sum('lightpanda' in rule for rule in main['rules']), 10)
         self.assertEqual(main['rules'][-3:], ['RULE-SET,cn-ip,🇨🇳 国内流量',
                                              'GEOIP,CN,🇨🇳 国内流量', 'MATCH,🌐 普通海外'])
@@ -79,10 +79,18 @@ class AggregateDailyTest(unittest.TestCase):
         for rule in added_rules:
             self.assertEqual(rule_order.count(rule), 1)
             self.assertLess(rule_order.index(rule), rule_order.index('RULE-SET,cn,🇨🇳 国内流量'))
+        # 2026-12-15: the IBKR list adds only its gateway suffixes, right after ibkr.eu, with overseas DNS.
+        gateway_rules = [f'{match},🌐 普通海外' for match in fixtures.IBKR_GATEWAY_RULES]
+        gateway_dns = {'+.' + match.split(',')[1] for match in fixtures.IBKR_GATEWAY_RULES}
+        first = rule_order.index('DOMAIN-SUFFIX,ibkr.eu,🌐 普通海外') + 1
+        self.assertEqual(rule_order[first:first + len(gateway_rules)], gateway_rules)
+        for name in gateway_dns:
+            self.assertEqual(main['dns']['nameserver-policy'][name], main['dns']['nameserver'])
+        added_rules.update(gateway_rules)
         baseline = main | {'rules': [rule for rule in rule_order if rule not in added_rules],
                            'dns': main['dns'] | {'nameserver-policy': {
                                name: servers for name, servers in main['dns']['nameserver-policy'].items()
-                               if name not in added_dns}}}
+                               if name not in added_dns | gateway_dns}}}
         for name in added_dns:
             self.assertEqual(main['dns']['nameserver-policy'][name],
                              ['https://1.1.1.1/dns-query', 'https://1.0.0.1/dns-query'])

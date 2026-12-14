@@ -32,6 +32,8 @@ GOOGLE_WEB_RULES = GOOGLE_WEB_NEW_RULES + (
     'DOMAIN-SUFFIX,notebooklm.google.com', 'DOMAIN,notebooklm-pa.googleapis.com',
     'DOMAIN,aisandbox-pa.googleapis.com',
 )
+IBKR_GATEWAY_RULES = ('DOMAIN-SUFFIX,ibllc.com',)
+HY2_PIN = 'HY2_CERT_SHA256=' + 'ab' * 32 + '\n'
 
 
 class AggregateTest(unittest.TestCase):
@@ -77,6 +79,12 @@ class AggregateTest(unittest.TestCase):
         name = 'routing.yaml' if 'credential_identity' in self.plan else f'routing-{device}.yaml'
         return self.root / 'clash-configs' / (target or getattr(self, 'current_target', 'stash')) / name
 
+    def pin_hy2(self, *profiles):
+        # Deployed HY2 nodes pin the server certificate; only pinned HY2 may join automatic pools.
+        for name in profiles:
+            with (self.root / 'profiles' / name / '.secrets.env').open('a') as secrets:
+                secrets.write(HY2_PIN)
+
     def shared_plan(self):
         self.plan.pop('devices')
         self.plan.pop('client')
@@ -94,28 +102,41 @@ class AggregateTest(unittest.TestCase):
         clients = ('stash', 'mihomo')
         old = {target: yaml.safe_load(self.output(target=target).read_text()) for target in clients}
         shutil.copytree(self.root / 'profiles/fast', self.root / 'profiles/japan')
+        self.pin_hy2('japan')
         self.plan['sources'].append({'profile': 'japan', 'name': 'jptri'})
         self.plan['trading_proxy'] = 'jptri/HY2'
         self.save_plan()
         self.assertEqual(self.generate(), 0)
         catalog = json.loads(ordinary_policy.DATA.read_text())
         pinned = {domain for service in ('ibkr', 'tradingview') for domain in catalog[service]['suffixes']}
+        dedicated = ['jptri/HY2', 'jptri/Reality']
+        own = {aggregate.TRADING, aggregate.TRADING_AUTO, aggregate.TRADING_MANUAL}
         for target in clients:
             with self.subTest(client=target):
                 path = self.output(target=target)
                 new = yaml.safe_load(path.read_text())
-                self.assertEqual([p for p in new['proxies'] if p['name'] != 'jptri/HY2'],
+                self.assertEqual([p for p in new['proxies'] if p['name'] not in dedicated],
                                  old[target]['proxies'])
-                self.assertEqual(new['proxies'][-1]['name'], 'jptri/HY2')
-                trade = next(g for g in new['proxy-groups'] if g['name'] == aggregate.TRADING)
-                self.assertEqual(trade['proxies'], ['jptri/HY2', aggregate.OVERSEAS])
+                self.assertEqual([p['name'] for p in new['proxies'][-2:]], dedicated)
+                groups = {g['name']: g for g in new['proxy-groups']}
+                self.assertEqual(groups[aggregate.TRADING]['proxies'],
+                                 [aggregate.TRADING_AUTO, aggregate.TRADING_MANUAL])
+                self.assertEqual(groups[aggregate.TRADING_AUTO]['type'], 'fallback')
+                self.assertEqual(groups[aggregate.TRADING_AUTO]['proxies'], dedicated)
+                names = [p['name'] for p in new['proxies']]
+                self.assertEqual(groups[aggregate.TRADING_MANUAL]['proxies'],
+                                 dedicated + [n for n in names if n not in dedicated])
                 expected_groups = old[target]['proxy-groups']
                 manual = next(g for g in expected_groups if g['name'] == aggregate.MANUAL)
-                manual['proxies'].append('jptri/HY2')
-                self.assertEqual([g for g in new['proxy-groups'] if g != trade], expected_groups)
+                manual['proxies'].extend(dedicated)
+                self.assertEqual([g for g in new['proxy-groups'] if g['name'] not in own], expected_groups)
+                app_rules = [r for r in new['rules'] if r.startswith('PROCESS-') and r.endswith(',' + aggregate.TRADING)]
+                self.assertEqual(len(app_rules), 2 if target == 'stash' else 1)
+                tail = 1 if target == 'stash' else 3
+                self.assertEqual(new['rules'][-tail - len(app_rules):-tail], app_rules)
                 expected = [r.rsplit(',', 1)[0] + ',' + aggregate.TRADING
                             if r.split(',')[1] in pinned else r for r in old[target]['rules']]
-                self.assertEqual(new['rules'], expected)
+                self.assertEqual([r for r in new['rules'] if r not in app_rules], expected)
                 self.assertEqual(new['dns'], old[target]['dns'])
                 self.assertFalse((path.parent / 'routing-jptri.yaml').exists())
                 standalone = yaml.safe_load((path.parent / 'routing-cstone.yaml').read_text())
@@ -123,19 +144,28 @@ class AggregateTest(unittest.TestCase):
                 self.assertNotIn('jptri/HY2', {p['name'] for p in standalone['proxies']})
 
     @unittest.skipIf(yaml is None, 'PyYAML required')
-    def test_trading_anytls_with_social_hy2_and_manual_alternatives(self):
+    def test_unverified_anytls_stays_manual_and_shared_server_social_never_url_tests(self):
         self.shared_plan()
+        self.pin_hy2('fast')
         self.plan.update(trading_proxy='lax/AnyTLS', social_services=['telegram'],
                          social_protocol='HY2', trading_manual_alternatives=True)
+        self.save_plan()
+        with self.assertRaisesRegex(ValueError, '已校验服务器证书'):
+            self.generate()
+        self.assertFalse(self.output().exists())
+        self.plan['trading_proxy'] = 'lax/Reality'
         self.save_plan()
         self.assertEqual(self.generate(), 0)
         for target in ('stash', 'mihomo'):
             cfg = yaml.safe_load(self.output(target=target).read_text())
-            groups = {g['name']: g['proxies'] for g in cfg['proxy-groups']}
-            self.assertEqual(groups[aggregate.TRADING][0], 'lax/AnyTLS')
-            self.assertEqual(groups[aggregate.SOCIAL][0], 'lax/HY2')
-            self.assertIn('lax/Reality', groups[aggregate.MANUAL])
-            self.assertFalse(any(n.startswith('lax/') for n in groups[aggregate.AUTO]))
+            groups = {g['name']: g for g in cfg['proxy-groups']}
+            self.assertEqual(groups[aggregate.TRADING_AUTO]['proxies'], ['lax/Reality', 'lax/HY2'])
+            self.assertEqual(groups[aggregate.SOCIAL_AUTO]['type'], 'fallback')
+            self.assertEqual(groups[aggregate.SOCIAL_AUTO]['proxies'], ['lax/HY2', 'lax/Reality'])
+            for name in (aggregate.MANUAL, aggregate.TRADING_MANUAL, aggregate.SOCIAL_MANUAL):
+                self.assertIn('lax/AnyTLS', groups[name]['proxies'])
+            self.assertFalse(any(n.startswith('lax/') for g in groups.values()
+                                 if g['type'] == 'url-test' for n in g['proxies']))
 
     def test_invalid_trading_outlet_does_not_render(self):
         self.shared_plan()
@@ -151,6 +181,7 @@ class AggregateTest(unittest.TestCase):
     @unittest.skipIf(yaml is None, 'PyYAML required')
     def test_social_services_reuse_trading_node_without_changing_ai_or_overseas(self):
         self.shared_plan()
+        self.pin_hy2('fast')
         self.plan.update(trading_proxy='lax/HY2', standalone=True, mihomo_main_policy='daily',
                          mihomo_google_ai_exits={'agy': 'cstone/Reality', 'default': 'cstone/Reality'},
                          stash_google_ai_proxy='cstone/Reality', google_ai_select=True)
@@ -170,9 +201,13 @@ class AggregateTest(unittest.TestCase):
             with self.subTest(client=target):
                 path = self.output(target=target)
                 new = yaml.safe_load(path.read_text())
-                social = next(group for group in new['proxy-groups'] if group['name'] == aggregate.SOCIAL)
-                self.assertEqual(social['proxies'], ['lax/HY2', aggregate.OVERSEAS])
-                self.assertEqual([g for g in new['proxy-groups'] if g != social], old[target]['proxy-groups'])
+                own = {aggregate.SOCIAL, aggregate.SOCIAL_AUTO, aggregate.SOCIAL_MANUAL}
+                groups = {g['name']: g for g in new['proxy-groups']}
+                self.assertEqual(groups[aggregate.SOCIAL]['proxies'], [aggregate.SOCIAL_AUTO, aggregate.SOCIAL_MANUAL])
+                # Social shares the trading server here, so it fails over instead of latency testing.
+                self.assertEqual(groups[aggregate.SOCIAL_AUTO]['type'], 'fallback')
+                self.assertEqual(groups[aggregate.SOCIAL_AUTO]['proxies'], ['lax/HY2', 'lax/Reality'])
+                self.assertEqual([g for g in new['proxy-groups'] if g['name'] not in own], old[target]['proxy-groups'])
                 self.assertEqual(new['proxies'], old[target]['proxies'])
                 self.assertEqual(new['rule-providers'], old[target]['rule-providers'])
                 self.assertEqual(new['dns'], old[target]['dns'])
@@ -205,6 +240,7 @@ class AggregateTest(unittest.TestCase):
     @unittest.skipIf(yaml is None, 'PyYAML required')
     def test_x_and_grok_opt_in_changes_only_their_app_destinations(self):
         self.shared_plan()
+        self.pin_hy2('fast')
         self.plan.update(trading_proxy='lax/HY2', mihomo_main_policy='daily', social_services=['youtube'])
         self.save_plan()
         self.assertEqual(self.generate(), 0)
