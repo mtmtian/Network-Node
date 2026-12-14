@@ -60,7 +60,8 @@ def _generator_fields(lines):
     """Check the block's shape; decode only READ_FIELDS and the `reality-opts` public key."""
     if not NAME_LINE.fullmatch(lines[0]):
         raise ValueError(SHAPE_ERROR)
-    fields, seen, nested, header = {}, set(), set(), None
+    # `name` is already taken by the first line; a second one would leave a group naming a node that is not there.
+    fields, seen, nested, header = {}, {'name'}, set(), None
     for line in lines[1:]:
         key = KEY_LINE.fullmatch(line)
         if key and len(key[1]) == 4:
@@ -117,29 +118,40 @@ def parse_node(block):
 def node_verified(node, target):
     """Whether the node proves its server to the client `target`; whatever is not positively verified is not.
 
-    Reality proves it by key, and a `reality-opts` block without a key proves nothing. Otherwise a node needs
-    certificate checking on, or a certificate pin in the key that client reads: VLESS also needs `tls` exactly
-    true, HY2 and AnyTLS are always TLS, and any other type is unverified. Checking is on only when
-    `skip-cert-verify` is absent or exactly false; every other value (null, 0, "false", "True") skips it.
+    The protocol decides first, then the proof that protocol actually uses:
+    - VLESS needs `tls` exactly true. With a `reality-opts` block the proof is its non-empty `public-key` alone,
+      so a block without a key proves nothing; without a block it is certificate checking or a pin.
+    - HY2 and AnyTLS are always TLS, so the proof is certificate checking or a pin; a `reality-opts` block on
+      them is ignored.
+    - Any other type is unverified, whatever fields it carries.
+    Checking is on only when `skip-cert-verify` is absent or exactly false; every other value (null, 0, "false",
+    "True") skips it. A pin is a non-empty string in the key `target` reads; `client-fingerprint` is never one.
     """
-    opts = node.get(REALITY_OPTS)
-    if opts is not None:
-        return _nonempty(opts.get(PUBLIC_KEY))
-    checked = node.get('skip-cert-verify', False) is False or _nonempty(node.get(PIN_KEYS[target]))
-    kind = node.get('type')
-    return checked and (node.get('tls') is True if kind == 'vless' else kind in ('hysteria2', 'anytls'))
+    kind, opts = node.get('type'), node.get(REALITY_OPTS)
+    if kind == 'vless':
+        if node.get('tls') is not True:
+            return False
+        if opts is not None:
+            return _nonempty(opts.get(PUBLIC_KEY))
+    elif kind not in ('hysteria2', 'anytls'):
+        return False
+    return node.get('skip-cert-verify', False) is False or _nonempty(node.get(PIN_KEYS[target]))
 
 
 def canonical_host(value):
     """One spelling per server address: IP literals compressed (brackets dropped), host names lower case without a root dot.
 
+    An IPv4-mapped IPv6 literal (`::ffff:203.0.113.20`, `::ffff:cb00:7114`, in any spelling) is the IPv4 address
+    it carries. IPv4-compatible (`::203.0.113.20`) and NAT64 (`64:ff9b::203.0.113.20`) literals stay IPv6, and an
+    IPv4 text with leading zeros, which Python rejects as an address, stays a host name.
     Whether a host name and an IP address are the same server is not decided; nothing is resolved.
     """
     text = value.strip()
     try:
-        return ipaddress.ip_address(text[1:-1] if text[:1] == '[' and text[-1:] == ']' else text).compressed
+        address = ipaddress.ip_address(text[1:-1] if text[:1] == '[' and text[-1:] == ']' else text)
     except ValueError:
         return text.lower().removesuffix('.')
+    return (getattr(address, 'ipv4_mapped', None) or address).compressed
 
 
 def _identity(host=None, key=None):
@@ -149,15 +161,22 @@ def _identity(host=None, key=None):
 
 
 def node_identity(node):
-    """The server address and Reality public key this node stands for."""
+    """The server address and Reality public key this node stands for.
+
+    Any Reality key the node carries counts, whatever its type or `tls` says: verification ignores a leftover
+    key, but here it can only add a conflict between roles, never hide one.
+    """
     opts = node.get(REALITY_OPTS)
     return _identity(node['server'], opts.get(PUBLIC_KEY) if opts else None)
 
 
 def source_identity(settings):
-    """What a source profile's own settings say about its server: address, Reality key and, with CDN on, CDN host name."""
-    cdn = settings.get('CDN_HOSTNAME') if settings.get('CDN_ENABLE') == 'true' else None
-    return _identity(settings.get('STATIC_IP'), settings.get('REALITY_PUBLIC')) | _identity(cdn)
+    """What a source profile's own settings say about its server beyond its nodes: STATIC_IP and REALITY_PUBLIC.
+
+    A CDN host name is never claimed from settings: a generated CDN node already carries it as its `server`,
+    and a CDN that is configured but not generated (no WS path) or disabled belongs to no node.
+    """
+    return _identity(settings.get('STATIC_IP'), settings.get('REALITY_PUBLIC'))
 
 
 def server_alias(name):
@@ -172,13 +191,16 @@ def check_roles(fields_by_name, roles, claims=None):
     """Servers with different roles may share no server address and no Reality key.
 
     `roles` maps alias to role; every other alias is ordinary. Two aliases of one role may share a server.
-    `claims` maps alias to identity elements its source profile adds to what its nodes show.
+    `claims` maps alias to identity elements its source profile adds to what its nodes show. A claim counts only
+    for an alias with at least one node in `fields_by_name`: a source that emits nothing into this config holds
+    no server in it.
     """
     identities = {}
     for name, node in fields_by_name.items():
         identities.setdefault(server_alias(name), set()).update(node_identity(node))
     for alias, elements in (claims or {}).items():
-        identities.setdefault(alias, set()).update(elements)
+        if alias in identities:
+            identities[alias] |= elements
     owners = {}
     for alias, elements in identities.items():
         role = roles.get(alias, ROLE_ORDINARY)

@@ -162,7 +162,7 @@ class DedicatedPoolsTest(DedicatedFixture):
         self.assert_not_written()
 
     def test_group_builder_filters_the_pool_and_checks_the_sensitive_fallback(self):
-        kinds = {'reality': {'type': 'vless', 'reality-opts': {'public-key': 'placeholder-key'}},
+        kinds = {'reality': {'type': 'vless', 'tls': True, 'reality-opts': {'public-key': 'placeholder-key'}},
                  'skipping': {'type': 'hysteria2', 'skip-cert-verify': True},
                  'pinned': {'type': 'hysteria2', 'skip-cert-verify': True, 'fingerprint': 'aa'},
                  'checked': {'type': 'vless', 'tls': True, 'skip-cert-verify': False}}
