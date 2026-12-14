@@ -61,7 +61,7 @@ AI 动态集合继续复用 MetaCubeX `category-ai-!cn`；少量必须优先保�
 | 后缀（含子域） | `sora.com`、`poe.com`、`labs.google`、`jules.google.com`、`character.ai`、`suno.com`、`ideogram.ai`、`openai.azure.com` |
 | 精确主机 | `pplx-res.cloudinary.com`、`openaiapi-site.azureedge.net`、`api.together.xyz` |
 
-这些来自覆盖报告中的缺口，按产品域名或租户后缀添加。Azure OpenAI 只收 `openai.azure.com` 租户后缀，不接管整个 `azure.com`、`azureedge.net`；Cloudinary 与 Together 只收列出的单个主机，不接管 `cloudinary.com`、`together.xyz` 整个域。仍不收录 `google.com`、`googleapis.com`、`ggpht.com`、`github.com` 等共享根域。Google AI 继续跟随敏感服务，Grok 与 `x.ai` 保持走 AI，X 域名上的 Grok 跟随 X。
+这些来自覆盖报告中的缺口，按产品域名或租户后缀添加。Azure OpenAI 只收 `openai.azure.com` 租户后缀，不接管整个 `azure.com`、`azureedge.net`；Cloudinary 与 Together 只收列出的单个主机，不接管 `cloudinary.com`、`together.xyz` 整个域。仍不收录 `google.com`、`googleapis.com`、`ggpht.com`、`github.com` 等共享根域。Google AI 继续跟随敏感服务（Stash 与 Mihomo 的 strict、daily、balanced 一致），Grok 与 `x.ai` 保持走 AI，X 域名上的 Grok 跟随 X；`grok` 已不再是社媒选项，计划里写它会报错。
 
 ## 仍然存在的限制
 

@@ -4,6 +4,7 @@ from pathlib import Path
 import re
 
 from client_output import atomic_write
+from node_identity import ROLE_SENSITIVE, check_servers, node_fields, server_alias
 from settings import NAME
 
 
@@ -75,6 +76,10 @@ def import_snapshot(root, profile, source):
             raise ValueError('sensitive nodes must support VLESS UDP')
     except Exception:
         raise ValueError('源节点或敏感主备不符合导入契约（未显示内容）') from None
+    # Refuse what the next render would refuse, with the render's own checks, before creating anything.
+    fields = {node['name']: node_fields(node) for node in nodes}
+    sensitive_aliases = {server_alias(name) for name in sensitive}
+    check_servers(fields, dict.fromkeys(sensitive_aliases, ROLE_SENSITIVE), list(fields), sensitive, sensitive_aliases)
     state = Path(root) / 'profiles' / profile
     if state.is_symlink() or state.exists():
         raise ValueError('目标 profile 已存在；导入不会覆盖现有私有状态')

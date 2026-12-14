@@ -45,6 +45,11 @@ NEW_SOCIAL_RULES = ('DOMAIN,yt3.ggpht.com', 'DOMAIN-SUFFIX,youtubekids.com', 'DO
 HY2_PIN = 'HY2_CERT_SHA256=' + 'ab' * 32 + '\n'
 
 
+def server_identity(index):
+    """Each synthetic server has its own documentation address and Reality key, as separate real servers do."""
+    return f'STATIC_IP=203.0.113.{10 + index}\nREALITY_PUBLIC={chr(ord("A") + index) * 43}\n'
+
+
 class AggregateTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -57,7 +62,7 @@ class AggregateTest(unittest.TestCase):
             'sensitive': ['cstone/Reality', 'gcloud/CDN'],
             'devices': ['mac', 'iphone'], 'client': 'stash',
         }
-        for name in ('primary', 'backup', 'fast'):
+        for index, name in enumerate(('primary', 'backup', 'fast')):
             path = self.root / 'profiles' / name
             path.mkdir(parents=True)
             (path / 'deploy.conf').write_text(
@@ -65,7 +70,7 @@ class AggregateTest(unittest.TestCase):
                 'CDN_ENABLE=' + ('true' if name == 'backup' else 'false') + '\n'
                 'CDN_HOSTNAME=cdn.example.com\nCDN_WS_PATH=ws-test\n')
             (path / '.secrets.env').write_text(
-                'STATIC_IP=203.0.113.10\nREALITY_PUBLIC=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n'
+                server_identity(index) +
                 'REALITY_SHORTID=0123456789abcdef\nHY2_PORT=31000\nANYTLS_PORT=21000\n'
                 'ANYTLS_PASS=test-anytls-' + name + '\n'
                 'REALITY_UUID_mac=00000000-0000-4000-8000-000000000001\nHY2_PASS_mac=mac-only\n'
@@ -95,8 +100,11 @@ class AggregateTest(unittest.TestCase):
                 secrets.write(HY2_PIN)
 
     def add_source(self, profile, alias, *, pin=False):
-        # A synthetic extra server copied from the fast fixture; pin its HY2 certificate when asked.
+        # A synthetic extra server copied from the fast fixture, with its own address and key; pin its HY2 certificate when asked.
         shutil.copytree(self.root / 'profiles/fast', self.root / 'profiles' / profile)
+        secrets = self.root / 'profiles' / profile / '.secrets.env'
+        lines = secrets.read_text().splitlines(keepends=True)
+        secrets.write_text(server_identity(len(self.plan['sources'])) + ''.join(lines[2:]))
         self.plan['sources'].append({'profile': profile, 'name': alias})
         if pin:
             self.pin_hy2(profile)
@@ -118,12 +126,12 @@ class AggregateTest(unittest.TestCase):
         clients = ('stash', 'mihomo')
         old = {target: yaml.safe_load(self.output(target=target).read_text()) for target in clients}
         self.add_source('trade', 'tradesrv', pin=True)
-        self.plan['trading_proxy'] = 'tradesrv/HY2'
+        self.plan['trading_proxy'] = 'tradesrv/Reality'
         self.save_plan()
         self.assertEqual(self.generate(), 0)
         catalog = json.loads(ordinary_policy.TRADING_DATA.read_text())
         pinned = {domain for service in catalog.values() for domain in service['suffixes']}
-        dedicated = ['tradesrv/HY2', 'tradesrv/Reality']
+        dedicated = ['tradesrv/Reality', 'tradesrv/HY2']
         own = {aggregate.TRADING, aggregate.TRADING_AUTO, aggregate.TRADING_MANUAL}
         for target in clients:
             with self.subTest(client=target):
@@ -164,13 +172,8 @@ class AggregateTest(unittest.TestCase):
         self.shared_plan()
         self.add_source('trade', 'tradesrv', pin=True)
         self.add_source('social', 'socialsrv', pin=True)
-        self.plan.update(trading_proxy='tradesrv/AnyTLS', social_services=['telegram'],
+        self.plan.update(trading_proxy='tradesrv/Reality', social_services=['telegram'],
                          social_proxy='socialsrv/HY2', trading_manual_alternatives=True)
-        self.save_plan()
-        with self.assertRaisesRegex(ValueError, '已校验服务器证书'):
-            self.generate()
-        self.assertFalse(self.output().exists())
-        self.plan['trading_proxy'] = 'tradesrv/Reality'
         self.save_plan()
         self.assertEqual(self.generate(), 0)
         for target in ('stash', 'mihomo'):
@@ -187,7 +190,7 @@ class AggregateTest(unittest.TestCase):
 
     def test_invalid_trading_outlet_does_not_render(self):
         self.shared_plan()
-        for proxy, error in (('cstone/HY2', '独立'), ('lax/CDN', '不在主配置中'),
+        for proxy, error in (('cstone/Reality', '独立'), ('lax/CDN', '必须指定 Reality'),
                              ('lax/Reality,DIRECT', '服务器别名')):
             with self.subTest(proxy=proxy):
                 self.plan['trading_proxy'] = proxy
@@ -201,7 +204,7 @@ class AggregateTest(unittest.TestCase):
         self.shared_plan()
         self.add_source('trade', 'tradesrv', pin=True)
         self.add_source('social', 'socialsrv', pin=True)
-        self.plan.update(trading_proxy='tradesrv/HY2', standalone=True, mihomo_main_policy='daily',
+        self.plan.update(trading_proxy='tradesrv/Reality', standalone=True, mihomo_main_policy='daily',
                          mihomo_google_ai_exits={'agy': 'cstone/Reality', 'default': 'cstone/Reality'},
                          stash_google_ai_proxy='cstone/Reality', google_ai_select=True)
         self.save_plan()
@@ -254,7 +257,7 @@ class AggregateTest(unittest.TestCase):
         self.save_plan()
         with self.assertRaisesRegex(ValueError, '需要指定 trading_proxy'):
             self.generate()
-        self.plan['trading_proxy'] = 'lax/HY2'
+        self.plan['trading_proxy'] = 'lax/Reality'
         for invalid in (['facebook'], ['youtube', 'youtube'], [['telegram']], 'telegram'):
             with self.subTest(invalid=invalid):
                 self.plan['social_services'] = invalid
@@ -263,20 +266,20 @@ class AggregateTest(unittest.TestCase):
                     self.generate()
 
     @unittest.skipIf(yaml is None, 'PyYAML required')
-    def test_x_and_grok_opt_in_changes_only_their_app_destinations(self):
+    def test_x_opt_in_changes_only_its_app_destinations_and_grok_stays_with_ai(self):
         self.shared_plan()
         self.add_source('trade', 'tradesrv', pin=True)
         self.add_source('social', 'socialsrv', pin=True)
-        self.plan.update(trading_proxy='tradesrv/HY2', mihomo_main_policy='daily', social_services=['youtube'],
+        self.plan.update(trading_proxy='tradesrv/Reality', mihomo_main_policy='daily', social_services=['youtube'],
                          social_proxy='socialsrv/HY2')
         self.save_plan()
         self.assertEqual(self.generate(), 0)
         clients = ('stash', 'mihomo')
         old = {target: yaml.safe_load(self.output(target=target).read_text()) for target in clients}
-        self.plan['social_services'].extend(['x', 'grok'])
+        self.plan['social_services'].append('x')
         self.save_plan()
         self.assertEqual(self.generate(), 0)
-        expected = {'x.com', 'twitter.com', 'twimg.com', 't.co', 'grok.com', 'api.x.ai'}
+        expected = {'x.com', 'twitter.com', 'twimg.com', 't.co'}
         for target in clients:
             with self.subTest(client=target):
                 new = yaml.safe_load(self.output(target=target).read_text())
@@ -288,8 +291,9 @@ class AggregateTest(unittest.TestCase):
                     self.assertTrue(rules[0].endswith(',' + aggregate.SOCIAL), domain)
                 omit_app_rules = lambda data: [r for r in data['rules'] if r.split(',')[1] not in expected]
                 self.assertEqual(omit_app_rules(new), omit_app_rules(old[target]))
-                self.assertIn('DOMAIN-SUFFIX,x.ai,' + aggregate.AI, new['rules'])
-                self.assertIn('DOMAIN-SUFFIX,grokipedia.com,' + aggregate.AI, new['rules'])
+                # Grok's own domains never move to social, with or without the X option.
+                for rule in ('DOMAIN-SUFFIX,grok.com', 'DOMAIN-SUFFIX,x.ai', 'DOMAIN-SUFFIX,grokipedia.com'):
+                    self.assertIn(f'{rule},{aggregate.AI}', new['rules'])
 
     def test_shared_plan_defaults_to_two_clients_without_device_labels(self):
         # Given one existing identity, both clients share nodes but not their schema/files.
@@ -688,10 +692,10 @@ class AggregateTest(unittest.TestCase):
         unrelated = self.output().parent / 'primary-mac.yaml'
         unrelated.write_text('manual distribution copy')
         secret = self.root / 'profiles/fast/.secrets.env'
-        secret.write_text(secret.read_text().replace('203.0.113.10', '203.0.113.11'))
+        secret.write_text(secret.read_text().replace('203.0.113.12', '203.0.113.62'))
         self.assertEqual(self.generate(check=True), 1)
         self.generate()
-        self.assertIn('203.0.113.11', self.output().read_text())
+        self.assertIn('203.0.113.62', self.output().read_text())
         self.assertEqual(unrelated.read_text(), 'manual distribution copy')
 
     def test_missing_sensitive_cdn_fails_without_replacing_existing_files(self):

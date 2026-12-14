@@ -51,8 +51,22 @@ def first_hit(rules, host):
     return None
 
 
-@unittest.skipUnless(fixtures.yaml, 'PyYAML required')
-class DedicatedPoolsTest(unittest.TestCase):
+def node_text(form, name, server, **fields):
+    """One node in either shape a node reaches the composer: the generator block or the snapshot JSON line."""
+    if form == 'json':
+        return '  - ' + json.dumps({'name': name, 'server': server, **fields}, ensure_ascii=False) + '\n'
+    text = f'  - name: {json.dumps(name)}\n    server: {server}\n'
+    for key, value in fields.items():
+        if isinstance(value, dict):
+            text += f'    {key}:\n' + ''.join(f'      {k}: {json.dumps(v)}\n' for k, v in value.items())
+        else:
+            text += f'    {key}: {str(value).lower() if isinstance(value, bool) else json.dumps(value)}\n'
+    return text
+
+
+class DedicatedFixture(unittest.TestCase):
+    """Synthetic servers for the production intent: three ordinary or sensitive ones, plus a trading, a social and a manual-only one."""
+
     def setUp(self):
         self.fixture = fixtures.AggregateTest()
         self.fixture.setUp()
@@ -78,6 +92,10 @@ class DedicatedPoolsTest(unittest.TestCase):
     def assert_not_written(self):
         for target in CLIENTS:
             self.assertFalse(self.fixture.output(target=target).exists())
+
+
+@unittest.skipUnless(fixtures.yaml, 'PyYAML required')
+class DedicatedPoolsTest(DedicatedFixture):
 
     def test_trading_and_social_pools_follow_the_agreed_defaults(self):
         for target, cfg in self.render().items():
@@ -144,26 +162,39 @@ class DedicatedPoolsTest(unittest.TestCase):
         self.assert_not_written()
 
     def test_group_builder_filters_the_pool_and_checks_the_sensitive_fallback(self):
-        block = '    type: vless\n    reality-opts:\n'
-        bare = '    type: hysteria2\n    skip-cert-verify: true\n'
-        nodes = {'sens/Reality': block, 'ord/Reality': block, 'ord/Reality-WARP': block, 'ord/HY2': bare,
-                 'ord/CDN': '    type: vless\n    skip-cert-verify: false\n',
-                 'pin/HY2': bare + '    fingerprint: aa\n'}
-        text = aggregate.groups(nodes, ['sens/Reality'], 'mihomo', daily=False)
-        auto = text.split('name: "⚡ 自动测速"')[1].split('name:')[0]
-        self.assertEqual(re.findall(r'- "([^"]+)"', auto), ['ord/Reality', 'ord/CDN', 'pin/HY2'])
-        only_sensitive = {'sens/Reality': block, 'sens/HY2': bare}
-        with self.assertRaisesRegex(ValueError, '自动测速没有可用节点'):
-            aggregate.groups(only_sensitive, ['sens/Reality'], 'mihomo')
-        # A standalone file is its own server, so the sensitive alias is the whole pool.
-        text = aggregate.groups(only_sensitive, ['sens/Reality'], 'mihomo', standalone=True)
-        self.assertEqual(re.findall(r'- "([^"]+)"', text.split('name: "⚡ 自动测速"')[1].split('name:')[0]),
-                         ['sens/Reality'])
-        # The fallback list may only name verified nodes; a select list is chosen by the user.
-        unverified = {'sens/Reality': bare, 'ord/Reality': block}
-        with self.assertRaisesRegex(ValueError, '敏感服务主备节点必须已校验服务器证书'):
-            aggregate.groups(unverified, ['sens/Reality'], 'stash', daily=False)
-        aggregate.groups(unverified, ['sens/Reality'], 'mihomo', daily=True)
+        kinds = {'reality': {'type': 'vless', 'reality-opts': {'public-key': 'placeholder-key'}},
+                 'skipping': {'type': 'hysteria2', 'skip-cert-verify': True},
+                 'pinned': {'type': 'hysteria2', 'skip-cert-verify': True, 'fingerprint': 'aa'},
+                 'checked': {'type': 'vless', 'skip-cert-verify': False}}
+        for form in ('block', 'json'):
+            def node(name, host, kind):
+                fields = dict(kinds[kind])
+                if kind == 'reality':
+                    fields['reality-opts'] = {'public-key': f'placeholder-key-{host}'}
+                return node_text(form, name, f'203.0.113.{host}', **fields)
+            with self.subTest(form=form):
+                nodes = {'sens/Reality': node('sens/Reality', 21, 'reality'),
+                         'ord/Reality': node('ord/Reality', 22, 'reality'),
+                         'ord/Reality-WARP': node('ord/Reality-WARP', 22, 'reality'),
+                         'ord/HY2': node('ord/HY2', 22, 'skipping'), 'ord/CDN': node('ord/CDN', 22, 'checked'),
+                         'pin/HY2': node('pin/HY2', 23, 'pinned')}
+                text = aggregate.groups(nodes, ['sens/Reality'], 'mihomo', daily=False)
+                auto = text.split('name: "⚡ 自动测速"')[1].split('name:')[0]
+                self.assertEqual(re.findall(r'- "([^"]+)"', auto), ['ord/Reality', 'ord/CDN', 'pin/HY2'])
+                only_sensitive = {'sens/Reality': node('sens/Reality', 21, 'reality'),
+                                  'sens/HY2': node('sens/HY2', 21, 'skipping')}
+                with self.assertRaisesRegex(ValueError, '自动测速没有可用节点'):
+                    aggregate.groups(only_sensitive, ['sens/Reality'], 'mihomo')
+                # A standalone file is its own server, so the sensitive alias is the whole pool.
+                text = aggregate.groups(only_sensitive, ['sens/Reality'], 'mihomo', standalone=True)
+                self.assertEqual(re.findall(r'- "([^"]+)"', text.split('name: "⚡ 自动测速"')[1].split('name:')[0]),
+                                 ['sens/Reality'])
+                # The fallback list may only name verified nodes; a select list is chosen by the user.
+                unverified = {'sens/Reality': node('sens/Reality', 21, 'skipping'),
+                              'ord/Reality': node('ord/Reality', 22, 'reality')}
+                with self.assertRaisesRegex(ValueError, '敏感服务主备节点必须已校验服务器证书'):
+                    aggregate.groups(unverified, ['sens/Reality'], 'stash', daily=False)
+                aggregate.groups(unverified, ['sens/Reality'], 'mihomo', daily=True)
 
     def test_rules_keep_precedence_and_never_pin_a_node(self):
         for target, cfg in self.render().items():
@@ -394,14 +425,27 @@ class DedicatedPoolsTest(unittest.TestCase):
                     self.fixture.plan.pop(key)
                 self.fixture.plan['google_ai_follow_sensitive'] = True
 
-    def test_unmatched_traffic_default_is_opt_in(self):
-        self.fixture.plan['unmatched_overseas'] = False
-        self.fixture.save_plan()
-        cfg = self.render()
-        # Stash strict keeps its sensitive fallback; daily Mihomo already used ordinary overseas.
-        self.assertEqual(cfg['stash']['rules'][-1], f'MATCH,{aggregate.SENSITIVE}')
-        self.assertEqual(cfg['mihomo']['rules'][-1], f'MATCH,{aggregate.OVERSEAS}')
-        self.fixture.plan['unmatched_overseas'] = 'true'
+    def test_unmatched_traffic_follows_the_explicit_value_in_every_policy(self):
+        # Absent keeps each policy's default, true sends it overseas everywhere, and an explicit false
+        # that daily or balanced could never honour is refused instead of ignored.
+        for policy in ('strict', 'daily', 'balanced'):
+            for value in (None, True, False):
+                with self.subTest(policy=policy, unmatched_overseas=value):
+                    shutil.rmtree(self.fixture.root / 'clash-configs', ignore_errors=True)
+                    self.fixture.plan.pop('unmatched_overseas', None)
+                    self.fixture.plan.update(mihomo_main_policy=policy, **({} if value is None else {'unmatched_overseas': value}))
+                    self.fixture.save_plan()
+                    if value is False and policy != 'strict':
+                        with self.assertRaisesRegex(ValueError, 'unmatched_overseas.*daily/balanced'):
+                            self.fixture.generate()
+                        self.assert_not_written()
+                        continue
+                    cfg = self.render()
+                    fallback = aggregate.OVERSEAS if value else None
+                    self.assertEqual(cfg['stash']['rules'][-1], f'MATCH,{fallback or aggregate.SENSITIVE}')
+                    default = aggregate.SENSITIVE if policy == 'strict' else aggregate.OVERSEAS
+                    self.assertEqual(cfg['mihomo']['rules'][-1], f'MATCH,{fallback or default}')
+        self.fixture.plan.update(mihomo_main_policy='daily', unmatched_overseas='true')
         self.fixture.save_plan()
         with self.assertRaisesRegex(ValueError, 'unmatched_overseas'):
             self.fixture.generate()
@@ -454,6 +498,96 @@ class DedicatedPoolsTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, message):
                     self.fixture.generate()
             self.assert_not_written()
+
+    def test_trading_names_only_reality_and_social_only_reality_or_hy2(self):
+        original = dict(self.fixture.plan)
+        for key, value, error in (
+                ('trading_proxy', 'tradesrv/HY2', '必须指定 Reality'), ('trading_proxy', 'tradesrv/AnyTLS', '必须指定 Reality'),
+                ('trading_proxy', 'tradesrv/CDN', '必须指定 Reality'),
+                ('social_proxy', 'socialsrv/AnyTLS', 'Reality 或 HY2'), ('social_proxy', 'socialsrv/CDN', 'Reality 或 HY2')):
+            with self.subTest(**{key: value}):
+                # Start every case from the original plan and no output, so one failing case cannot change the next.
+                for target in CLIENTS:
+                    self.fixture.output(target=target).unlink(missing_ok=True)
+                self.fixture.plan = {**original, key: value}
+                self.fixture.save_plan()
+                with self.assertRaisesRegex(ValueError, error):
+                    self.fixture.generate()
+                self.assert_not_written()
+        self.fixture.plan = original
+        # Reality is also a valid social choice; the pool then starts with it and keeps the same-server HY2 behind it.
+        self.fixture.plan['social_proxy'] = 'socialsrv/Reality'
+        self.fixture.save_plan()
+        for target, cfg in self.render().items():
+            with self.subTest(client=target, social='Reality'):
+                groups = {g['name']: g for g in cfg['proxy-groups']}
+                self.assertEqual(groups[aggregate.SOCIAL_AUTO]['proxies'], ['socialsrv/Reality', 'socialsrv/HY2'])
+                self.assertEqual(groups[aggregate.TRADING_AUTO]['proxies'], ['tradesrv/Reality', 'tradesrv/HY2'])
+
+    def test_dedicated_pools_never_hold_cdn_or_anytls_or_an_unverified_hy2(self):
+        # Give both dedicated servers a CDN node as well; AnyTLS is unverified and only manual already.
+        for profile in ('trade', 'social'):
+            path = self.fixture.root / 'profiles' / profile / 'deploy.conf'
+            path.write_text(path.read_text().replace('CDN_ENABLE=false', 'CDN_ENABLE=true')
+                            .replace('cdn.example.com', f'cdn-{profile}.example.com'))
+            secrets =self.fixture.root / 'profiles' / profile / '.secrets.env'
+            secrets.write_text(secrets.read_text().replace(fixtures.HY2_PIN, ''))
+        self.fixture.plan['social_proxy'] = 'socialsrv/Reality'
+        self.fixture.save_plan()
+        for target, cfg in self.render().items():
+            with self.subTest(client=target):
+                groups = {g['name']: g for g in cfg['proxy-groups']}
+                # The unpinned HY2 is not verified, so each pool holds only its Reality node.
+                self.assertEqual(groups[aggregate.TRADING_AUTO]['proxies'], ['tradesrv/Reality'])
+                self.assertEqual(groups[aggregate.SOCIAL_AUTO]['proxies'], ['socialsrv/Reality'])
+        # An unverified HY2 cannot lead the social pool either.
+        self.fixture.plan['social_proxy'] = 'socialsrv/HY2'
+        self.fixture.save_plan()
+        with self.assertRaisesRegex(ValueError, '已校验服务器证书'):
+            self.fixture.generate()
+
+    def test_google_ai_follow_covers_the_studio_backends_in_stash_and_every_mihomo_policy(self):
+        hosts = ('geminiweb-pa.clients6.google.com', 'alkalimakersuite-pa.clients6.google.com',
+                 'waa-pa.clients6.google.com', 'people-pa.clients6.google.com')
+        ai_dns = ['https://1.1.1.1/dns-query', 'https://1.0.0.1/dns-query']
+
+        def google_rules(cfg):
+            return [r for r in cfg['rules'] if r.startswith('DOMAIN') and 'google' in r and r.endswith(',' + aggregate.AI)]
+        strict_rules = {}
+        for policy in ('strict', 'daily', 'balanced'):
+            shutil.rmtree(self.fixture.root / 'clash-configs', ignore_errors=True)
+            self.fixture.plan.update(mihomo_main_policy=policy, unmatched_overseas=True, google_ai_follow_sensitive=True)
+            self.fixture.save_plan()
+            for target, cfg in self.render().items():
+                with self.subTest(policy=policy, client=target):
+                    # Unmatched traffic goes overseas, so a host without its own rule would leave the AI group.
+                    self.assertEqual(cfg['rules'][-1], f'MATCH,{aggregate.OVERSEAS}')
+                    for host in hosts:
+                        self.assertEqual(first_hit(cfg['rules'], host), aggregate.AI, host)
+                        self.assertEqual(cfg['dns']['nameserver-policy'].get(host), ai_dns, host)
+                    for host in ('gemini.google.com', 'aistudio.google.com', 'notebooklm.google.com'):
+                        self.assertEqual(first_hit(cfg['rules'], host), aggregate.AI, host)
+                    if (policy, target) in (('strict', 'stash'), ('strict', 'mihomo')):
+                        strict_rules[target] = google_rules(cfg)
+        # Strict Mihomo carries the very same static Google AI rules as Stash.
+        self.assertTrue(strict_rules['stash'])
+        self.assertEqual(strict_rules['mihomo'], strict_rules['stash'])
+
+    def test_grok_is_not_a_social_service_and_its_domains_stay_with_ai(self):
+        self.fixture.plan['social_services'] = ['youtube', 'grok']
+        self.fixture.save_plan()
+        with self.assertRaisesRegex(ValueError, 'grok 已移除.*x.com 上的 Grok 跟随 X'):
+            self.fixture.generate()
+        self.assert_not_written()
+        for services in (['youtube', 'x'], ['youtube']):
+            self.fixture.plan['social_services'] = services
+            self.fixture.save_plan()
+            for target, cfg in self.render().items():
+                with self.subTest(client=target, social=services):
+                    for host in ('grok.com', 'www.grok.com', 'api.x.ai', 'accounts.x.ai', 'grokipedia.com'):
+                        self.assertEqual(first_hit(cfg['rules'], host), aggregate.AI, host)
+                    # Grok inside x.com is not split out: it follows whatever X does.
+                    self.assertEqual(first_hit(cfg['rules'], 'x.com') == aggregate.SOCIAL, 'x' in services)
 
 
 if __name__ == '__main__':
