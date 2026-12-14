@@ -1,0 +1,32 @@
+{
+  "ibkr": {
+    "suffixes": [
+      "interactivebrokers.com",
+      "ibkr.com",
+      "ibllc.com",
+      "ibllc.com.cn",
+      "interactivebrokers.co.uk",
+      "interactivebrokers.com.au",
+      "interactivebrokers.co.in",
+      "interactivebrokers.co.jp",
+      "interactivebrokers.com.hk",
+      "interactivebrokers.hk",
+      "interactivebrokers.com.sg",
+      "interactivebrokers.ca",
+      "interactivebrokers.ie",
+      "ibkr.com.hk",
+      "ibkr.com.cn",
+      "ibkr.eu"
+    ],
+    "domains": [],
+    "ip_cidrs": []
+  },
+  "tradingview": {
+    "suffixes": [
+      "tradingview.com",
+      "tradingview-widget.com"
+    ],
+    "domains": [],
+    "ip_cidrs": []
+  }
+}

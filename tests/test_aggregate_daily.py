@@ -5,6 +5,8 @@ import unittest
 
 import test_aggregate as fixtures
 
+ordinary_policy = fixtures.ordinary_policy
+
 
 @unittest.skipUnless(fixtures.yaml, 'PyYAML required')
 class AggregateDailyTest(unittest.TestCase):
@@ -36,7 +38,11 @@ class AggregateDailyTest(unittest.TestCase):
                 self.assertEqual(before[name], after[name], name)
         main = after['mihomo/routing.yaml']
         self.assertEqual(main['proxies'], before['mihomo/routing.yaml']['proxies'])
-        self.assertEqual(len(main['rules']), 429 + len(fixtures.GOOGLE_WEB_NEW_RULES) + len(fixtures.IBKR_GATEWAY_RULES))
+        # 429 captured rules + 7 Google web pins + 7 IBKR hosts + 11 AI hosts + 5 YouTube/Telegram hosts.
+        self.assertEqual(len(main['rules']), 429 + len(fixtures.GOOGLE_WEB_NEW_RULES)
+                         + len(fixtures.NEW_TRADING_RULES) + len(fixtures.NEW_AI_RULES)
+                         + len(fixtures.NEW_SOCIAL_RULES))
+        self.assertEqual(len(main['rules']), 459)
         self.assertEqual(sum('lightpanda' in rule for rule in main['rules']), 10)
         self.assertEqual(main['rules'][-3:], ['RULE-SET,cn-ip,🇨🇳 国内流量',
                                              'GEOIP,CN,🇨🇳 国内流量', 'MATCH,🌐 普通海外'])
@@ -79,18 +85,40 @@ class AggregateDailyTest(unittest.TestCase):
         for rule in added_rules:
             self.assertEqual(rule_order.count(rule), 1)
             self.assertLess(rule_order.index(rule), rule_order.index('RULE-SET,cn,🇨🇳 国内流量'))
-        # 2026-12-15: the IBKR list adds only its gateway suffixes, right after ibkr.eu, with overseas DNS.
-        gateway_rules = [f'{match},🌐 普通海外' for match in fixtures.IBKR_GATEWAY_RULES]
-        gateway_dns = {'+.' + match.split(',')[1] for match in fixtures.IBKR_GATEWAY_RULES}
-        first = rule_order.index('DOMAIN-SUFFIX,ibkr.eu,🌐 普通海外') + 1
-        self.assertEqual(rule_order[first:first + len(gateway_rules)], gateway_rules)
-        for name in gateway_dns:
+        # 2026-12-15 adds only: seven IBKR hosts, eleven AI hosts and five YouTube/Telegram hosts, plus
+        # DNS entries for them. The whole IBKR/TradingView list also moves, unchanged, from its old slot
+        # (right before the first Spotify host) to one block ahead of the sensitive rules; every other rule keeps its place.
+        trading_catalog = json.loads(ordinary_policy.TRADING_DATA.read_text())
+        trading_rules = [f'DOMAIN-SUFFIX,{host},🌐 普通海外'
+                         for service in trading_catalog.values() for host in service['suffixes']]
+        new_trading = {f'{match},🌐 普通海外' for match in fixtures.NEW_TRADING_RULES}
+        first = rule_order.index(trading_rules[0])
+        self.assertEqual(rule_order[first:first + len(trading_rules)], trading_rules)
+        self.assertLess(first, rule_order.index('DOMAIN-SUFFIX,anthropic.com,🤖 AI / Meta 服务'))
+        self.assertLess(first, rule_order.index('RULE-SET,cn,🇨🇳 国内流量'))
+        ai_rules = {f'{match},🤖 AI / Meta 服务' for match in fixtures.NEW_AI_RULES}
+        social_rules = {f'{match},🌐 普通海外' for match in fixtures.NEW_SOCIAL_RULES}
+        added_rules |= ai_rules | social_rules
+        moved = [rule for rule in trading_rules if rule not in new_trading]
+        rest = [rule for rule in rule_order if rule not in added_rules | set(trading_rules)]
+        restore = rest.index('DOMAIN,audio-ak-spotify-com.akamaized.net,🌐 普通海外')
+        added_dns |= {('+.' if kind == 'DOMAIN-SUFFIX' else '') + host
+                      for kind, host in (rule.split(',')[:2] for rule in ai_rules)}
+        overseas_dns = {('+.' if kind == 'DOMAIN-SUFFIX' else '') + host
+                        for kind, host in (rule.split(',')[:2] for rule in new_trading | social_rules)}
+        for name in overseas_dns:
             self.assertEqual(main['dns']['nameserver-policy'][name], main['dns']['nameserver'])
-        added_rules.update(gateway_rules)
-        baseline = main | {'rules': [rule for rule in rule_order if rule not in added_rules],
+        baseline = main | {'rules': rest[:restore] + moved + rest[restore:],
                            'dns': main['dns'] | {'nameserver-policy': {
                                name: servers for name, servers in main['dns']['nameserver-policy'].items()
-                               if name not in added_dns | gateway_dns}}}
+                               if name not in added_dns | overseas_dns}},
+                           # The latency pool now holds only verified nodes of ordinary servers.
+                           'proxy-groups': [group | {'proxies': [p['name'] for p in main['proxies']
+                                                                 if not p['name'].endswith('/Reality-WARP')]}
+                                            if group['name'] == '⚡ 自动测速' else group
+                                            for group in main['proxy-groups']]}
+        auto = next(g for g in main['proxy-groups'] if g['name'] == '⚡ 自动测速')
+        self.assertEqual(auto['proxies'], ['lax/Reality'])
         for name in added_dns:
             self.assertEqual(main['dns']['nameserver-policy'][name],
                              ['https://1.1.1.1/dns-query', 'https://1.0.0.1/dns-query'])

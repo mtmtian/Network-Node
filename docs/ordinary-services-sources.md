@@ -1,6 +1,6 @@
 # 普通规则集的来源与维护
 
-核对日期：2026-09-25。普通服务由 **53 个远程规则集 + 9 项本地补充** 组成。普通域名明细不再复制到仓库和主配置中。
+核对日期：2026-09-25。普通服务由 **53 个远程规则集 + 7 项本地补充** 组成（2026-12-15 起 IBKR、TradingView 另放 `core/trading-services.json`）。普通域名明细不再复制到仓库和主配置中。
 
 ## 单一维护入口
 
@@ -8,7 +8,8 @@
 |---|---|
 | `core/aggregate-rules.yaml.tmpl` | 有顺序的八层路由；敏感与业务保护先于国内/普通 |
 | `core/ordinary-rulesets.json` | 上游固定提交、按用途分类的服务名单 |
-| `core/ordinary-services.json` | 76 条本地精确域名/后缀/Telegram 网段；保留九项收窄清单 |
+| `core/ordinary-services.json` | 70 条本地精确域名/后缀/Telegram 网段；保留七项收窄清单 |
+| `core/trading-services.json` | 18 条 IBKR、TradingView 后缀；格式与校验同上，渲染在所有宽规则之前 |
 | `core/sensitive-services.json` | 两个客户端共用的 AI 核心域名与依赖补充 |
 
 `ordinary_policy.py` 校验本地域名与敏感域名不重叠，并拒绝共享云根域、重复服务、活动分支和泛海外类别。生成器把以上意图转换为 Stash/Mihomo 原生配置，日常 render 不联网。
@@ -28,7 +29,7 @@
 | learning | coursera, edx, khanacademy, stackexchange |
 | development | npmjs, python, docker, rust, golang, debian, ubuntu, archlinux, sourceforge, kubernetes, homebrew, fedora, readthedocs, ruby, flutter, dart |
 
-本地保留 YouTube、Netflix、Telegram、IBKR、TradingView、Spotify、Twitch、Reddit、Wikipedia 的收窄清单。其中 IBKR/TradingView 属于用户指定补充，其他清单避免共享域、关联业务或无关服务被整个上游包带入测速。Telegram 14 条 CIDR 来自 [官方网段](https://core.telegram.org/resources/cidr.txt)。Hulu 已包含在 Disney 规则集中。
+本地保留 YouTube、Netflix、Telegram、Spotify、Twitch、Reddit、Wikipedia 的收窄清单，避免共享域、关联业务或无关服务被整个上游包带入测速。2026-12-15 起 IBKR、TradingView 属于用户指定的交易客户端，已移出本清单，改放 `core/trading-services.json`：格式相同、校验相同，但渲染在所有宽规则之前（配置了交易服务器时送往「📈 交易」），详见 [汇总路由](aggregate-routing.md)。同日 YouTube 补入 `yt3.ggpht.com`、`youtubekids.com`、`yt.be`，Telegram 补入 `tx.me`、`telegram.space`；不加入整个 `ggpht.com` 等共享根域。Telegram 14 条 CIDR 来自 [官方网段](https://core.telegram.org/resources/cidr.txt)。Hulu 已包含在 Disney 规则集中。
 
 ## 敏感边界与例外
 

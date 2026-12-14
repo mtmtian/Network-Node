@@ -9,21 +9,22 @@
 | 顺序 | 流量 | 默认出口 |
 |---|---|---|
 | 1 | 本机、局域网、私有地址 | DIRECT |
-| 2 | AI、Meta 商业相关及共享域名、TikTok Shop/广告、认证与上传依赖、Mac 上的 Antigravity 应用 | 敏感服务主备 |
-| 3 | 明确的广告拦截规则 | REJECT |
-| 4 | 国内域名白名单 `cn`、`apple-cn` | DIRECT |
-| 5 | 普通海外服务清单 | 自动测速 |
-| 6 | 所有未匹配的 TCP / UDP | 敏感服务主备 |
+| 2 | IBKR、TradingView 域名（`core/trading-services.json`） | 📈 交易；未配置交易服务器时为普通海外 |
+| 3 | AI、Meta 商业相关及共享域名、TikTok Shop/广告、认证与上传依赖、Mac 上的 Antigravity 应用 | 敏感服务主备 |
+| 4 | 明确的广告拦截规则 | REJECT |
+| 5 | 国内域名白名单 `cn`、`apple-cn` | DIRECT |
+| 6 | 普通海外服务清单 | 自动测速 |
+| 7 | 所有未匹配的 TCP / UDP | 敏感服务主备 |
 
 准确优先级以生成的 rules 为准：已有业务保护规则保留在广告拦截前。白名单来自 MetaCubeX 的国内域名集合；这是可更新的域名清单，不是“任何 .cn 域名”或“任何大陆 IP”。不再用 `.cn` 后缀、`cn-ip`、`GEOIP,CN` 自动放行。Spotify 和全球 Apple/iCloud 服务没有额外直连豁免，Apple 国内白名单仍可直连。
 
 敏感服务按照 `sensitive` 数组顺序选择，例如 cstone/Reality → gcloud/CDN，不自动扩展到其他节点或 DIRECT。CDN 只改变到 GCP 的入口，不能改变其最终出口信誉。主备切换会改变出口 IP。未匹配流量直接 `MATCH,🛡 敏感服务`，不跟随普通业务组的手动选择。AI 策略组只允许指定敏感主备，不能切到全节点手动组。
 
-普通海外使用 53 个上游服务规则集与 9 项本地补充（76 条），覆盖影音、游戏、新闻、学习、开发下载、通讯和用户指定的金融服务，包括 YouTube、Netflix、Telegram、IBKR、TradingView、Spotify、Twitch、Reddit、Wikipedia、Threads 等。完整来源及取舍见 [普通服务清单来源与边界](ordinary-services-sources.md)。`🌐 普通海外` 默认选择 `⚡ 自动测速`，也可手动改为敏感主备或指定节点。测速组每 300 秒检查所有非 Reality-WARP 节点，不包含 DIRECT；Mihomo 设置 50 ms 切换容差。测速衡量探测延迟，不代表带宽、流媒体解锁或业务可用性。IBKR 按用户选择加入，出口变化可能影响登录会话；未识别的 TWS 地址仍走敏感兜底。
+普通海外使用 53 个上游服务规则集与 7 项本地补充（70 条），覆盖影音、游戏、新闻、学习、开发下载和通讯，包括 YouTube、Netflix、Telegram、Spotify、Twitch、Reddit、Wikipedia、Threads 等。用户指定的 IBKR、TradingView 另放 `core/trading-services.json`（2 项、18 条），不属于普通清单，见下文。完整来源及取舍见 [普通服务清单来源与边界](ordinary-services-sources.md)。`🌐 普通海外` 默认选择 `⚡ 自动测速`，也可手动改为敏感主备或指定节点。测速组每 300 秒检查节点，不包含 DIRECT；Mihomo 设置 50 ms 切换容差。主配置的测速池排除：`sensitive` 列出的服务器（该服务器的全部协议）、交易服务器、社媒服务器、`manual_only_sources`、Reality-WARP，以及未校验服务器身份的节点（Reality 以公钥认证；其他 TLS 节点需要证书校验或指纹，如带证书指纹的 HY2）。池为空时生成失败，不回退到全部节点。单服务器文件保留本服务器的节点，同样排除未校验节点。测速衡量探测延迟，不代表带宽、流媒体解锁或业务可用性。未识别的 TWS 地址仍走敏感兜底。
 
-普通规则集在 `core/ordinary-rulesets.json` 按类别维护，少量补充在 `core/ordinary-services.json`；八层路由顺序由 `core/aggregate-rules.yaml.tmpl` 明确声明，不引入全 Google、共享 CDN 或“非大陆即测速”的规则。已知敏感规则优先，国内白名单与广告规则也先于普通清单。新增静态域名若与 AI、Meta 或业务保护域名重叠，或试图放行共享云根域，生成会失败并保留旧成品；动态敏感规则集发生重叠时由顺序保证敏感优先。未知依赖留在敏感兜底，因此清单并不承诺完整覆盖每款应用。域名规则不能区分同域名中的业务用途，例如 Telegram AI 机器人也会跟随 Telegram 出口。
+普通规则集在 `core/ordinary-rulesets.json` 按类别维护，少量补充在 `core/ordinary-services.json`；八层路由顺序由 `core/aggregate-rules.yaml.tmpl` 明确声明（交易域名在第 2 层之后单列一块），不引入全 Google、共享 CDN 或“非大陆即测速”的规则。已知敏感规则优先，国内白名单与广告规则也先于普通清单。新增静态域名若与 AI、Meta 或业务保护域名重叠，或试图放行共享云根域，生成会失败并保留旧成品；动态敏感规则集发生重叠时由顺序保证敏感优先。未知依赖留在敏感兜底，因此清单并不承诺完整覆盖每款应用。域名规则不能区分同域名中的业务用途，例如 Telegram AI 机器人也会跟随 Telegram 出口。
 
-普通服务直接引用 MetaCubeX 固定提交的 MRS 子清单，业务重叠由更早的敏感规则覆盖，不自动跟随远端增加普通服务。Threads 已按用户选择纳入普通组，不因属于 Meta 而统一归入敏感；无法按路径拆分的 Facebook/Instagram 商业与普通请求继续使用敏感出口。Telegram 网段来源为 https://core.telegram.org/resources/cidr.txt （核对日期 2026-09-25）；TradingView widget 域名参考 https://en.tradingview.com/widget-docs/tutorials/web-components/configuring/ 。域名参考数据：https://github.com/MetaCubeX/meta-rules-dat/tree/meta/geo/geosite 。
+普通服务直接引用 MetaCubeX 固定提交的 MRS 子清单，业务重叠由更早的敏感规则覆盖，不自动跟随远端增加普通服务。Threads 已按用户选择纳入普通组，不因属于 Meta 而统一归入敏感；无法按路径拆分的 Facebook/Instagram 商业与普通请求继续使用敏感出口。Telegram 网段来源为 https://core.telegram.org/resources/cidr.txt （核对日期 2026-09-25）；TradingView widget 域名参考 https://en.tradingview.com/widget-docs/tutorials/web-components/configuring/ ；IBKR 域名参考其知识库「IBKR 连接主机」表（KB 2816，2026-12-15 核对）。域名参考数据：https://github.com/MetaCubeX/meta-rules-dat/tree/meta/geo/geosite 。
 
 Stash 的 `PROTOCOL,STUN` 无法直接迁移到 Mihomo。本方案不靠 STUN 协议或常见端口补丁实现隐私兜底：两个客户端都将未命中白名单的未知 TCP/UDP 送往敏感主备。明确命中国内域名白名单的 UDP 仍直连；命中普通服务清单的 UDP 使用普通海外组，这是恢复测速后明确允许的例外。Mihomo 的 TUN 排除本机、RFC1918、链路本地和 CGNAT 地址，保护局域网与 Tailscale 等私网路由。DNS 劫持仅处理进入 TUN 的 DNS，不代表应用自带加密 DNS 也会被接管。
 
@@ -97,22 +98,36 @@ python3 aggregate.py render --profile routing
 
 ## IBKR 与 TradingView 专用出口
 
-在汇总计划的 `sources` 加入独立服务器，再设置可选的 `"trading_proxy": "hk/Reality"`。主配置会出现「📈 交易」策略组，只有两个选项：
+目标：交易线路「📈 交易」只承载 IBKR 与 TradingView 两个客户端的流量；这两个客户端的流量不被国内、地区或敏感规则抢走；无关流量不上交易服务器。
+
+在汇总计划的 `sources` 加入独立服务器，再设置可选的 `"trading_proxy": "tradesrv/Reality"`。主配置会出现「📈 交易」策略组，只有两个选项：
 
 - 「📈 交易·主备」（默认）：fallback，按顺序使用 `trading_proxy` 及同一服务器上已校验服务器身份的 Reality、HY2。Reality 以公钥认证；HY2 只有带证书指纹时才算已校验；未校验证书的 AnyTLS 不进入任何自动组。首选节点未校验时停止生成。
 - 「📈 交易·手动」：列出主配置全部节点（本组节点在前），用于交易服务器故障时临时换到其他地区。它不引用其他策略组，手选它不会改变普通海外、社媒或敏感组。
 
-两端都将 IBKR（含 `ibllc.com` 交易网关）、TradingView 域名清单指向「📈 交易」。macOS 主配置另在全部域名规则之后、国内 IP 与 MATCH 之前，按进程兜底两个交易客户端：Mihomo 用 `PROCESS-PATH-REGEX` 匹配 `/Applications` 或 `~/Applications` 下的 `TradingView.app` 与整个 `IBKR Desktop` 安装目录（含自带 JRE 与 Qt 网页子进程）；Stash 没有路径正则，只匹配 `/Applications` 下的 App 包前缀，iOS 忽略进程规则。进程规则排在域名规则之后，所以客户端里的 YouTube、Google 登录、广告和统计等请求仍按各自的域名规则走。使用 `trading_proxy` 的服务器别名必须独立于敏感服务和 Google AI。
+**域名规则（两端）。** 域名清单在 `core/trading-services.json`（IBKR 含 `ibllc.com`、`ibllc.com.cn` 交易网关及各地区站点，TradingView 含 `tradingview-widget.com`），与 `core/ordinary-services.json` 使用同一格式、同一套校验（格式、共享云根域、与 AI/敏感域名重叠、重复），两份清单不得共有任何域名。它们渲染为单独一块，位置在第 2 层（DNS 基础设施与规则下载）之后、第 3 层敏感服务之前，因此排在 `RULE-SET,cn`、地区规则、`GEOSITE`、关键词、端口和 ASN 规则之前，不会被国内规则集抢走（例如 `interactivebrokers.hk` 同时出现在国内域名集合里）。这一块始终生成：配置了 `trading_proxy` 时指向「📈 交易」，否则指向「🌐 普通海外」，单服务器文件也一样。域名按后缀匹配整段，`evilibllc.com`、`ibllc.com.evil.cn` 这类相似域名不会命中。
+
+**进程兜底（仅 Mihomo）。** macOS 的 Mihomo 主配置在全部域名规则和普通清单之后、国内 IP 与 MATCH 之前加一条规则，只处理没有主机名的连接（例如客户端直接连 IP 的行情或网关连接）：`AND,((PROCESS-PATH-REGEX,<路径>),(NOT,((DOMAIN-REGEX,.)))),📈 交易`。路径正则用 `^…$` 锚定，只允许 `/Applications` 或其前加一级 `/Users/<用户>` 下的这五个可执行文件：`TradingView.app` 主程序及 `TradingView Helper`，`IBKR Desktop` 的 `JavaApplicationStub`、自带 JRE 的 `bin/java` 和 Qt 的 `QtWebEngineProcess`。其他程序（包括同一 JRE 的 `jrunscript`、`.install4j` 里的 Updater/Restarter、`TradingView Helper (GPU)` 等变体）不命中。正则不含逗号，只有成对括号，因为 Mihomo 的逻辑规则解析会统计载荷里的每个括号。有主机名的连接，例如客户端里的 YouTube、Google 登录、广告和统计请求，不满足 NOT 条件，仍按各自的域名规则走。iOS 客户端忽略进程规则，分设备计划的 iPhone 文件和单服务器文件不生成这条规则。
+
+**Stash 的边界。** Stash 不生成任何指向「📈 交易」的进程规则：Stash 文档没有说明 `PROCESS-NAME` 能否放进 `AND`，也没有说明 `DOMAIN-REGEX` 如何处理空主机名，且没有路径正则；本地无法运行 Stash 验证，所以 Stash 只依靠上面的域名规则。直连 IP 的交易客户端连接在 Stash 上会按普通规则走。
+
+使用 `trading_proxy` 的服务器别名必须独立于敏感服务和 Google AI，也不能与社媒服务器相同。
 
 交易服务器不进入「⚡ 自动测速」和 Google AI 选项；「🔧 手动选择」、「📈 交易·手动」和「💬 社媒·手动」仍可明确选择它。未配置 `trading_proxy` 时，IBKR 和 TradingView 继续走普通海外。
 
-当前交易候选使用 ACEBGP 日本 JP-TRI-Plus（Debian 13、100 Mbps、每月 1 TB），本地服务器配置名为 `acebgp-jp-tri`，汇总别名为 `jptri`。账号、SSH 密钥、实例地址和客户端凭据由本地服务器配置保存。
+## 社媒专用服务器
 
-## 选择使用日本节点的社媒
+已配置 `trading_proxy` 的主配置可额外设置 `"social_services": ["youtube", "telegram", "threads"]` 和 `"social_proxy": "socialsrv/HY2"`。`social_proxy` 必须是 `sources` 中独立于交易、敏感服务和 Google AI 的另一台服务器。启用社媒却不写 `social_proxy`，或 `social_proxy` 与 `trading_proxy` 在同一服务器，都会停止生成：社媒不再与交易共用服务器，交易服务器只承载交易流量。旧的 `social_protocol`（让社媒留在交易服务器、只换协议）已移除；计划里出现它会报错，需要改为 `social_proxy` 指向社媒自己的服务器。
 
-已配置 `trading_proxy` 的主配置可额外设置 `"social_services": ["youtube", "telegram", "threads"]` 和 `"social_proxy": "jptri/HY2"`。两端会为所列服务生成唯一的社媒入口「💬 社媒」，选项为「💬 社媒·自动测速」（默认，在 `social_proxy` 所在服务器已校验的 Reality、HY2 之间 url-test；与交易同一服务器时改为 fallback，交易服务器始终不参与测速）和「💬 社媒·手动」（全部节点，不联动其他组）。YouTube Music 使用现有 YouTube 专用域名，Telegram 复用已有域名和公网网段，Threads 复用固定版本的专用规则集。
+两端会为所列服务生成唯一的社媒入口「💬 社媒」，选项为「💬 社媒·自动测速」（默认，在社媒服务器已校验的 Reality、HY2 之间 url-test）和「💬 社媒·手动」（全部节点，不联动其他组）。YouTube Music 使用现有 YouTube 专用域名，Telegram 复用已有域名和公网网段，Threads 复用固定版本的专用规则集。
 
-Threads 可单独选入本组。共享 Meta 资源、其他 AI、通用登录依赖、规则下载和未匹配流量继续遵守原规则。可另外启用 `x` 和 `grok`。X 与站内 Grok 共用 `x.com`，启用 `x` 时两者的请求都会跟随该域名。启用 `grok` 会额外分流 `grok.com` 和 `api.x.ai`，保留其他 `x.ai` 子域与 Grokipedia 的原有规则。社媒组与交易组分享同一个节点的带宽和流量。
+Threads 可单独选入本组。共享 Meta 资源、其他 AI、通用登录依赖、规则下载和未匹配流量继续遵守原规则。可另外启用 `x` 和 `grok`。X 与站内 Grok 共用 `x.com`，启用 `x` 时两者的请求都会跟随该域名。启用 `grok` 会额外分流 `grok.com` 和 `api.x.ai`，保留其他 `x.ai` 子域与 Grokipedia 的原有规则。
+
+## 2026-12-15 覆盖补充
+
+- AI：`core/sensitive-services.json` 的 `additional_ai` 增加后缀 `sora.com`、`poe.com`、`labs.google`、`jules.google.com`、`character.ai`、`suno.com`、`ideogram.ai`、`openai.azure.com`，以及精确主机 `pplx-res.cloudinary.com`、`openaiapi-site.azureedge.net`、`api.together.xyz`。两端都送往「🤖 AI / Meta 服务」（经「🛡 敏感服务」）。没有加入整个 `google.com`、`googleapis.com`、`ggpht.com`、`github.com` 等共享根域，所以 `cloudinary.com`、`together.xyz`、`azureedge.net` 的其他主机不受影响。
+- 社媒：`core/ordinary-services.json` 的 YouTube 增加 `yt3.ggpht.com`、`youtubekids.com`、`yt.be`，Telegram 增加 `tx.me`、`telegram.space`。启用对应社媒服务时跟随「💬 社媒」，否则走普通海外；`ggpht.com` 的其他主机不变。
+- 保持不变：Google AI 跟随敏感服务（无「✨ Google AI」组）、Grok/`x.ai` 走 AI、X 域名上的 Grok 跟随 X、`unmatched_overseas` 时 MATCH 为「🌐 普通海外」，国内、Apple 与广告拦截规则及策略组不变。
 
 ## 按主配置节点生成单服务器文件
 
@@ -199,7 +214,9 @@ python3 -m unittest discover -s tests -p 'test_aggregate*.py'
 
 `test_aggregate_runtime.py` 使用真实 Mihomo、回环 HTTP 出口和确定性规则集夹具，验证敏感域名优先于国内与普通清单、国内/局域网直连、清单内服务使用测速出口、未知域名与非白名单 `.cn` 使用敏感兜底。夹具让测速组选中 BACKUP、敏感主备仍选 PRIMARY，以实际响应区分两种出口；同时覆盖 Google 共享域及伪装成 YouTube 的域名。域名直连使用受控 NXDOMAIN 和内核日志验证路由选择，不外连真实站点。测试还将兜底故意改为 DIRECT，确认能识别错误。设置 `ORDINARY_RULESET_DIR` 指向固定提交的完整 MRS 文件目录（以服务名命名）时，测试用真实上游数据并从控制接口核对全部规则集已加载；未设置时使用最小离线规则集夹具。另以真实 HTTP 404 验证普通规则无缓存时回到敏感兜底。它不启用 TUN，不改系统代理，不证明真实节点连通性、UDP 转发或 Stash/iPhone 的实际运行状态。
 
-交易和社媒的自动组只使用各自服务器上已校验的 Reality、HY2，不锁定单一协议；`trading_proxy`、`social_proxy` 指定首选。旧的 `social_protocol` 仍可让社媒留在交易服务器上。设置 `trading_manual_alternatives: true` 后，这些服务器的 AnyTLS 也会出现在手动选择中（仅手动）。
+交易和社媒的自动组只使用各自服务器上已校验的 Reality、HY2，不锁定单一协议；`trading_proxy`、`social_proxy` 指定首选。两台服务器不同，不能共用。设置 `trading_manual_alternatives: true` 后，这些服务器的 AnyTLS 也会出现在手动选择中（仅手动）。
+
+`test_aggregate_dedicated.py` 用只含占位名的合成服务器，对两个客户端检查：交易域名先于所有宽规则（用一个小型首条命中求值器，配合假的国内规则集，核对 `www.interactivebrokers.hk`、`mcgw1.ibllc.com.cn` 等命中「📈 交易」，`evilibllc.com`、`ibllc.com.evil.cn` 等不命中）；进程规则恰好一条、正则只命中五个可执行文件；测速池成员精确且不含敏感、交易、社媒、手动专用或未校验节点；共用服务器的社媒与 `social_protocol` 被拒绝且不写文件；新增 AI 与社媒主机路由到预期的组。真实 Mihomo（`MIHOMO_BIN`）另做 `-t` 配置检查。
 
 ## Google AI 跟随敏感组
 

@@ -1,13 +1,54 @@
-"""Dedicated trading/social pools, Google AI following the sensitive group, and manual-only servers."""
+"""Dedicated trading/social pools, trading-first routing, the auto pool boundary, and manual-only servers."""
+import json
+import os
+from pathlib import Path
 import re
 import shutil
+import subprocess
 import unittest
+from unittest import mock
 
 import test_aggregate as fixtures
 
 aggregate = fixtures.aggregate
+ordinary_policy = fixtures.ordinary_policy
 CLIENTS = ('stash', 'mihomo')
 GROUP_TARGETS = {'DIRECT', 'REJECT', 'no-resolve'}
+BROAD_KINDS = ('RULE-SET', 'GEOSITE', 'DOMAIN-KEYWORD', 'DST-PORT', 'IP-ASN', 'GEOIP')
+LAN_RULES = {'RULE-SET,private,DIRECT', 'RULE-SET,private-ip,DIRECT,no-resolve', 'GEOIP,LAN,DIRECT,no-resolve'}
+# Stand-ins for downloaded rule sets: the CN set swallows these hosts unless a trading rule comes first.
+FAKE_RULE_SETS = {'cn': {'cn', 'interactivebrokers.hk'}, 'ai': {'openai.com'}}
+TRADING_HOSTS = ('www.interactivebrokers.hk', 'mcgw1.ibllc.com.cn', 'mcgw1-hb1.ibllc.com.cn', 'ndc1.ibllc.com',
+                 'www.ibkr.com.cn', 'www.interactivebrokers.ie', 'data.tradingview.com')
+NOT_TRADING_HOSTS = ('evilibllc.com', 'ibllc.com.evil.cn', 'foo.com.cn', 'ibllc.com.cn.example.org',
+                     'nottradingview.com', 'tradingview.com.example.org')
+APPS = ('/Applications/TradingView.app/Contents/MacOS/TradingView',
+        '/Applications/TradingView.app/Contents/Frameworks/TradingView Helper.app/Contents/MacOS/TradingView Helper',
+        '/Applications/IBKR Desktop/IBKR Desktop.app/Contents/MacOS/JavaApplicationStub',
+        '/Applications/IBKR Desktop/.install4j/jre.bundle/Contents/Home/bin/java',
+        '/Applications/IBKR Desktop/lib/qt/Frameworks/QtWebEngineCore.framework/Versions/A/Helpers/'
+        'QtWebEngineProcess.app/Contents/MacOS/QtWebEngineProcess')
+
+
+def first_hit(rules, host):
+    """Destination of the first host-name rule that matches, as a client reads the rule list top down."""
+    for rule in rules:
+        kind, _, rest = rule.partition(',')
+        value, _, destination = rest.partition(',')
+        destination = destination.partition(',')[0]
+        if kind == 'DOMAIN':
+            hit = host == value
+        elif kind == 'DOMAIN-SUFFIX':
+            hit = host == value or host.endswith('.' + value)
+        elif kind == 'DOMAIN-KEYWORD':
+            hit = value in host
+        elif kind == 'RULE-SET':
+            hit = any(host == s or host.endswith('.' + s) for s in FAKE_RULE_SETS.get(value, ()))
+        else:
+            continue
+        if hit:
+            return destination
+    return None
 
 
 @unittest.skipUnless(fixtures.yaml, 'PyYAML required')
@@ -17,23 +58,26 @@ class DedicatedPoolsTest(unittest.TestCase):
         self.fixture.setUp()
         self.addCleanup(self.fixture.doCleanups)
         self.fixture.shared_plan()
-        root = self.fixture.root / 'profiles'
-        for profile, alias in (('hongkong', 'hk'), ('japan', 'jptri'), ('spare', 'spare')):
-            shutil.copytree(root / 'fast', root / profile)
-            self.fixture.plan['sources'].append({'profile': profile, 'name': alias})
-        self.fixture.pin_hy2('hongkong', 'japan')
+        self.fixture.pin_hy2('fast')
+        self.fixture.add_source('trade', 'tradesrv', pin=True)
+        self.fixture.add_source('social', 'socialsrv', pin=True)
+        self.fixture.add_source('manual', 'manualsrv')
         # The production intent, with synthetic credentials only.
         self.fixture.plan.update(
             standalone=True, mihomo_main_policy='daily', google_ai_follow_sensitive=True,
-            trading_proxy='hk/Reality', social_proxy='jptri/HY2', trading_manual_alternatives=True,
+            trading_proxy='tradesrv/Reality', social_proxy='socialsrv/HY2', trading_manual_alternatives=True,
             social_services=['youtube', 'telegram', 'threads', 'x'], unmatched_overseas=True,
-            manual_only_sources=['spare'])
+            manual_only_sources=['manualsrv'])
         self.fixture.save_plan()
 
     def render(self):
         self.assertEqual(self.fixture.generate(), 0)
         return {target: fixtures.yaml.safe_load(self.fixture.output(target=target).read_text())
                 for target in CLIENTS}
+
+    def assert_not_written(self):
+        for target in CLIENTS:
+            self.assertFalse(self.fixture.output(target=target).exists())
 
     def test_trading_and_social_pools_follow_the_agreed_defaults(self):
         for target, cfg in self.render().items():
@@ -44,29 +88,82 @@ class DedicatedPoolsTest(unittest.TestCase):
                 self.assertEqual(groups[aggregate.TRADING]['proxies'], [aggregate.TRADING_AUTO, aggregate.TRADING_MANUAL])
                 self.assertEqual(groups[aggregate.TRADING_AUTO]['type'], 'fallback')
                 # Reality first, pinned HY2 as same-server backup; unverified AnyTLS never automatic.
-                self.assertEqual(groups[aggregate.TRADING_AUTO]['proxies'], ['hk/Reality', 'hk/HY2'])
+                self.assertEqual(groups[aggregate.TRADING_AUTO]['proxies'], ['tradesrv/Reality', 'tradesrv/HY2'])
                 self.assertEqual(groups[aggregate.SOCIAL]['proxies'], [aggregate.SOCIAL_AUTO, aggregate.SOCIAL_MANUAL])
                 self.assertEqual(groups[aggregate.SOCIAL_AUTO]['type'], 'url-test')
-                self.assertEqual(groups[aggregate.SOCIAL_AUTO]['proxies'], ['jptri/HY2', 'jptri/Reality'])
-                for name, first in ((aggregate.TRADING_MANUAL, ['hk/Reality', 'hk/HY2']),
-                                    (aggregate.SOCIAL_MANUAL, ['jptri/HY2', 'jptri/Reality'])):
+                self.assertEqual(groups[aggregate.SOCIAL_AUTO]['proxies'], ['socialsrv/HY2', 'socialsrv/Reality'])
+                for name, first in ((aggregate.TRADING_MANUAL, ['tradesrv/Reality', 'tradesrv/HY2']),
+                                    (aggregate.SOCIAL_MANUAL, ['socialsrv/HY2', 'socialsrv/Reality'])):
                     # Every node, own pool first, and no other group, so a rescue choice moves nothing else.
                     members = groups[name]['proxies']
                     self.assertEqual(members[:2], first)
                     self.assertEqual(sorted(members), sorted(nodes))
-                for name in ('hk/AnyTLS', 'jptri/AnyTLS', 'spare/Reality', 'cstone/Reality'):
+                for name in ('tradesrv/AnyTLS', 'socialsrv/AnyTLS', 'manualsrv/Reality', 'cstone/Reality'):
                     self.assertIn(name, groups[aggregate.TRADING_MANUAL]['proxies'])
                 self.assertEqual(groups[aggregate.MANUAL]['proxies'], nodes)
                 self.assertEqual(groups[aggregate.OVERSEAS]['proxies'],
                                  [aggregate.AUTO, aggregate.SENSITIVE, aggregate.MANUAL])
-                automatic = {n for g in groups.values() if g['type'] != 'select' for n in g['proxies']}
-                self.assertFalse({n for n in automatic if n.startswith('hk/')} - {'hk/Reality', 'hk/HY2'})
-                self.assertFalse(any(n.startswith('hk/') for g in groups.values()
-                                     if g['type'] == 'url-test' for n in g['proxies']))
-                self.assertFalse(any(n.startswith(('hk/', 'jptri/', 'spare/')) for n in groups[aggregate.AUTO]['proxies']))
-                self.assertFalse(any(n.endswith('/AnyTLS') for n in automatic - set(groups[aggregate.AUTO]['proxies'])))
                 self.assertEqual(groups[aggregate.SENSITIVE]['proxies'], ['cstone/Reality', 'gcloud/CDN'])
                 self.assertEqual(groups[aggregate.SENSITIVE]['type'], 'select' if target == 'mihomo' else 'fallback')
+
+    def test_auto_pool_holds_only_verified_nodes_of_ordinary_servers(self):
+        for target, cfg in self.render().items():
+            with self.subTest(client=target):
+                proxies = {p['name']: p for p in cfg['proxies']}
+                groups = {g['name']: g for g in cfg['proxy-groups']}
+                unverified = {n for n, p in proxies.items() if p.get('skip-cert-verify')
+                              and 'reality-opts' not in p and not p.get('fingerprint')
+                              and not p.get('server-cert-fingerprint')}
+                self.assertTrue(unverified, 'fixture must contain unverified nodes for this check to bite')
+                self.assertEqual(groups[aggregate.AUTO]['proxies'], ['lax/Reality', 'lax/HY2'])
+                barred = unverified | {n for n in proxies if n.startswith(('cstone/', 'gcloud/', 'tradesrv/',
+                                                                           'socialsrv/', 'manualsrv/'))}
+                dedicated = {aggregate.SENSITIVE, aggregate.TRADING_AUTO, aggregate.SOCIAL_AUTO}
+                for name, group in groups.items():
+                    if group['type'] != 'select' and name not in dedicated:
+                        self.assertFalse(barred & set(group['proxies']), name)
+                self.assertFalse(unverified & set(groups[aggregate.TRADING_AUTO]['proxies']))
+                self.assertFalse(unverified & set(groups[aggregate.SOCIAL_AUTO]['proxies']))
+        # Standalone files keep only their own server, minus nodes that fail verification.
+        for target in CLIENTS:
+            directory = self.fixture.output(target=target).parent
+            expected = {'cstone': ['cstone/Reality'], 'gcloud': ['gcloud/Reality', 'gcloud/CDN'],
+                        'lax': ['lax/Reality', 'lax/HY2']}
+            for alias, members in expected.items():
+                with self.subTest(client=target, standalone=alias):
+                    child = fixtures.yaml.safe_load((directory / f'routing-{alias}.yaml').read_text())
+                    auto = next(g for g in child['proxy-groups'] if g['name'] == aggregate.AUTO)
+                    self.assertEqual(auto['proxies'], members)
+
+    def test_auto_pool_never_falls_back_to_sensitive_or_unverified_nodes(self):
+        # Only sensitive servers remain beside the dedicated ones: refuse instead of testing sensitive nodes.
+        self.fixture.plan['sources'] = [s for s in self.fixture.plan['sources'] if s['name'] != 'lax']
+        self.fixture.save_plan()
+        with self.assertRaisesRegex(ValueError, '自动测速没有可用节点'):
+            self.fixture.generate()
+        self.assert_not_written()
+
+    def test_group_builder_filters_the_pool_and_checks_the_sensitive_fallback(self):
+        block = '    type: vless\n    reality-opts:\n'
+        bare = '    type: hysteria2\n    skip-cert-verify: true\n'
+        nodes = {'sens/Reality': block, 'ord/Reality': block, 'ord/Reality-WARP': block, 'ord/HY2': bare,
+                 'ord/CDN': '    type: vless\n    skip-cert-verify: false\n',
+                 'pin/HY2': bare + '    fingerprint: aa\n'}
+        text = aggregate.groups(nodes, ['sens/Reality'], 'mihomo', daily=False)
+        auto = text.split('name: "⚡ 自动测速"')[1].split('name:')[0]
+        self.assertEqual(re.findall(r'- "([^"]+)"', auto), ['ord/Reality', 'ord/CDN', 'pin/HY2'])
+        only_sensitive = {'sens/Reality': block, 'sens/HY2': bare}
+        with self.assertRaisesRegex(ValueError, '自动测速没有可用节点'):
+            aggregate.groups(only_sensitive, ['sens/Reality'], 'mihomo')
+        # A standalone file is its own server, so the sensitive alias is the whole pool.
+        text = aggregate.groups(only_sensitive, ['sens/Reality'], 'mihomo', standalone=True)
+        self.assertEqual(re.findall(r'- "([^"]+)"', text.split('name: "⚡ 自动测速"')[1].split('name:')[0]),
+                         ['sens/Reality'])
+        # The fallback list may only name verified nodes; a select list is chosen by the user.
+        unverified = {'sens/Reality': bare, 'ord/Reality': block}
+        with self.assertRaisesRegex(ValueError, '敏感服务主备节点必须已校验服务器证书'):
+            aggregate.groups(unverified, ['sens/Reality'], 'stash', daily=False)
+        aggregate.groups(unverified, ['sens/Reality'], 'mihomo', daily=True)
 
     def test_rules_keep_precedence_and_never_pin_a_node(self):
         for target, cfg in self.render().items():
@@ -100,13 +197,163 @@ class DedicatedPoolsTest(unittest.TestCase):
                     self.assertEqual(route.get((kind, value)), group, value)
                 # Grok is no longer a social route: no rule sends a Grok host to social.
                 self.assertFalse([r for r in rules if r.endswith(',' + aggregate.SOCIAL) and ('grok' in r or 'x.ai' in r)])
-                app = [i for i, r in enumerate(rules) if r.startswith('PROCESS-') and r.endswith(',' + aggregate.TRADING)]
-                self.assertEqual(len(app), 2 if target == 'stash' else 1)
-                domain_routes = [i for i, r in enumerate(rules) if r.endswith(',' + aggregate.TRADING) and i not in app]
-                # Client leftovers come after every domain rule and only before CN IP fallbacks and MATCH.
-                self.assertLess(max(domain_routes), min(app))
-                self.assertFalse([r for r in rules[max(app) + 1:-1] if not r.startswith(('RULE-SET,cn-ip', 'GEOIP,CN'))])
-                self.assertLess(rules.index('RULE-SET,ads-lite,' + aggregate.ADS), min(app))
+
+    def test_trading_domains_precede_every_broad_rule_in_both_clients(self):
+        catalog = json.loads(ordinary_policy.TRADING_DATA.read_text())
+        hosts = {host for service in catalog.values() for host in service['suffixes']}
+        for target, cfg in self.render().items():
+            with self.subTest(client=target):
+                rules = cfg['rules']
+                trading = [i for i, r in enumerate(rules) if r.startswith('DOMAIN-SUFFIX,')
+                           and r.endswith(',' + aggregate.TRADING)]
+                self.assertEqual({rules[i].split(',')[1] for i in trading}, hosts)
+                first_broad = min(i for i, r in enumerate(rules)
+                                  if r.split(',')[0] in BROAD_KINDS and r not in LAN_RULES)
+                self.assertLess(max(trading), first_broad)
+                # The block is contiguous, so nothing else slips between trading rules.
+                self.assertEqual(max(trading) - min(trading) + 1, len(trading))
+
+    def test_first_matching_rule_sends_trading_hosts_to_trading_in_both_clients(self):
+        for target, cfg in self.render().items():
+            with self.subTest(client=target, trading=True):
+                for host in TRADING_HOSTS:
+                    self.assertEqual(first_hit(cfg['rules'], host), aggregate.TRADING, host)
+                for host in NOT_TRADING_HOSTS:
+                    self.assertNotEqual(first_hit(cfg['rules'], host), aggregate.TRADING, host)
+        # Without a trading server the same hosts still beat the CN set, on the ordinary overseas route.
+        for key in ('trading_proxy', 'social_proxy', 'trading_manual_alternatives'):
+            self.fixture.plan.pop(key)
+        self.fixture.plan['social_services'] = []
+        self.fixture.save_plan()
+        for target, cfg in self.render().items():
+            with self.subTest(client=target, trading=False):
+                for host in TRADING_HOSTS:
+                    self.assertEqual(first_hit(cfg['rules'], host), aggregate.OVERSEAS, host)
+                self.assertFalse([r for r in cfg['rules'] if aggregate.TRADING in r])
+        # Standalone files never mention the trading group either, yet keep these hosts ahead of CN.
+        for target in CLIENTS:
+            for path in self.fixture.output(target=target).parent.glob('routing-*.yaml'):
+                rules = fixtures.yaml.safe_load(path.read_text())['rules']
+                self.assertEqual(first_hit(rules, 'www.interactivebrokers.hk'), aggregate.OVERSEAS, path.name)
+
+    def test_process_fallback_is_one_mihomo_rule_for_connections_without_a_host_name(self):
+        cfg = self.render()
+        found = [r for r in cfg['mihomo']['rules'] if r.startswith('AND,') and r.endswith(',' + aggregate.TRADING)]
+        self.assertEqual(len(found), 1)
+        rule = found[0]
+        head, tail = 'AND,((PROCESS-PATH-REGEX,', '),(NOT,((DOMAIN-REGEX,.)))),' + aggregate.TRADING
+        self.assertTrue(rule.startswith(head) and rule.endswith(tail), rule)
+        regex = rule[len(head):-len(tail)]
+        # Mihomo counts every parenthesis and comma of the payload.
+        self.assertNotIn(',', regex)
+        self.assertEqual(regex.count('('), regex.count(')'))
+        self.assertEqual(rule.count('('), rule.count(')'))
+        pattern = re.compile(regex, re.IGNORECASE)
+        for prefix in ('', '/Users/someone'):
+            for path in APPS:
+                self.assertTrue(pattern.search(prefix + path), prefix + path)
+        for path in ('/Applications/IBKR Desktop/.install4j/jre.bundle/Contents/Home/bin/jrunscript',
+                     '/Applications/IBKR Desktop/.install4j/Updater.app/Contents/MacOS/JavaApplicationStub',
+                     '/Applications/IBKR Desktop/.install4j/Restarter.app/Contents/MacOS/JavaApplicationStub',
+                     '/Applications/TradingView.app/Contents/Frameworks/TradingView Helper (GPU).app/Contents/MacOS/'
+                     'TradingView Helper (GPU)',
+                     '/Applications/TradingView.app/Contents/Frameworks/TradingView Helper (Renderer).app/Contents/MacOS/'
+                     'TradingView Helper (Renderer)',
+                     '/Applications/TradingView.app/Contents/Frameworks/TradingView Helper (Plugin).app/Contents/MacOS/'
+                     'TradingView Helper (Plugin)',
+                     '/usr/bin/java', '/Applications/Other.app/Contents/MacOS/JavaApplicationStub',
+                     '/Applications/TradingViewer.app/Contents/MacOS/TradingView',
+                     '/Users/a/b/Applications/TradingView.app/Contents/MacOS/TradingView',
+                     '/tmp/Applications/IBKR Desktop/IBKR Desktop.app/Contents/MacOS/JavaApplicationStub',
+                     '/Applications/TradingView.app/Contents/MacOS/TradingView/extra'):
+            self.assertIsNone(pattern.search(path), path)
+        rules = cfg['mihomo']['rules']
+        domain_routes = [i for i, r in enumerate(rules) if r.endswith(',' + aggregate.TRADING) and i != rules.index(rule)]
+        self.assertLess(max(domain_routes), rules.index(rule))
+        self.assertLess(rules.index('RULE-SET,ads-lite,' + aggregate.ADS), rules.index(rule))
+        # Only the CN IP fallbacks and MATCH follow it.
+        self.assertEqual(rules[rules.index(rule) + 1:], ['RULE-SET,cn-ip,🇨🇳 国内流量', 'GEOIP,CN,🇨🇳 国内流量',
+                                                         f'MATCH,{aggregate.OVERSEAS}'])
+        # Stash, and every standalone file, rely on domain rules alone.
+        for target in CLIENTS:
+            self.assertFalse([r for r in cfg['stash']['rules'] if r.startswith(('PROCESS-', 'AND,'))
+                              and r.endswith(',' + aggregate.TRADING)])
+            for path in self.fixture.output(target=target).parent.glob('routing-*.yaml'):
+                rules = fixtures.yaml.safe_load(path.read_text())['rules']
+                self.assertFalse([r for r in rules if r.endswith(',' + aggregate.TRADING)], path.name)
+
+    def test_mihomo_engine_accepts_the_trading_bundle(self):
+        binary = os.environ.get('MIHOMO_BIN')
+        if not binary or not Path(binary).is_file():
+            self.skipTest('MIHOMO_BIN is not available')
+        self.assertEqual(self.fixture.generate(target='mihomo'), 0)
+        if os.environ.get('MIHOMO_DATA_DIR'):
+            for name in ('geoip.dat', 'geosite.dat', 'ASN.mmdb', 'Country.mmdb'):
+                source = Path(os.environ['MIHOMO_DATA_DIR']) / name
+                if source.is_file():
+                    shutil.copyfile(source, self.fixture.root / name)
+        result = subprocess.run([binary, '-t', '-d', str(self.fixture.root), '-f',
+                                 str(self.fixture.output(target='mihomo'))],
+                                capture_output=True, text=True, timeout=180)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_process_fallback_follows_the_mac_device_in_per_device_plans(self):
+        fixture = fixtures.AggregateTest()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        fixture.add_source('trade', 'tradesrv')
+        fixture.plan['trading_proxy'] = 'tradesrv/Reality'
+        fixture.save_plan()
+        self.assertEqual(fixture.generate(), 0)
+        for target in CLIENTS:
+            for device in ('mac', 'iphone'):
+                rules = fixtures.yaml.safe_load(fixture.output(device, target).read_text())['rules']
+                process = [r for r in rules if r.startswith(('PROCESS-', 'AND,((PROCESS-PATH-REGEX'))
+                           and r.endswith(',' + aggregate.TRADING)]
+                self.assertEqual(len(process), int(target == 'mihomo' and device == 'mac'), (target, device))
+
+    def test_new_ai_hosts_route_to_the_ai_group_in_both_clients(self):
+        hosts = ('sora.com', 'chat.sora.com', 'www.poe.com', 'labs.google', 'flow.labs.google',
+                 'jules.google.com', 'app.character.ai', 'suno.com', 'ideogram.ai',
+                 'tenant.openai.azure.com', 'pplx-res.cloudinary.com', 'openaiapi-site.azureedge.net',
+                 'api.together.xyz')
+        other = ('cloudinary.com', 'img.cloudinary.com', 'azureedge.net', 'other.azureedge.net', 'together.xyz',
+                 'www.together.xyz', 'azure.com', 'tenant.azure.com', 'sora.com.example.org', 'notpoe.com')
+        for target, cfg in self.render().items():
+            with self.subTest(client=target):
+                for host in hosts:
+                    self.assertEqual(first_hit(cfg['rules'], host), aggregate.AI, host)
+                for host in other:
+                    self.assertNotEqual(first_hit(cfg['rules'], host), aggregate.AI, host)
+
+    def test_new_youtube_and_telegram_hosts_follow_social(self):
+        hosts = ('yt3.ggpht.com', 'youtubekids.com', 'www.youtubekids.com', 'yt.be', 'tx.me', 'telegram.space',
+                 'a.telegram.space')
+        other = ('ggpht.com', 'lh3.ggpht.com', 'notyt.be', 'yt.be.example.org', 'tx.me.example.org')
+        for target, cfg in self.render().items():
+            with self.subTest(client=target):
+                for host in hosts:
+                    self.assertEqual(first_hit(cfg['rules'], host), aggregate.SOCIAL, host)
+                for host in other:
+                    self.assertNotEqual(first_hit(cfg['rules'], host), aggregate.SOCIAL, host)
+
+    def test_social_must_have_its_own_server_and_social_protocol_is_gone(self):
+        for change, error in (({'social_proxy': 'tradesrv/HY2'}, '不能与交易共用'),
+                              ({'social_proxy': 'tradesrv/Reality'}, '不能与交易共用'),
+                              ({'social_proxy': None}, '需要 social_proxy|必须用 social_proxy'),
+                              ({'social_protocol': 'HY2'}, 'social_protocol 已移除'),
+                              ({'social_protocol': 'HY2', 'social_proxy': 'socialsrv/HY2'}, 'social_protocol 已移除')):
+            with self.subTest(change=change):
+                plan = dict(self.fixture.plan)
+                self.fixture.plan.update(change)
+                if change.get('social_proxy', 1) is None:
+                    self.fixture.plan.pop('social_proxy')
+                self.fixture.save_plan()
+                with self.assertRaisesRegex(ValueError, error):
+                    self.fixture.generate()
+                self.assert_not_written()
+                self.fixture.plan = plan
+                self.fixture.save_plan()
 
     def test_google_ai_follows_sensitive_with_the_same_hosts_and_dns(self):
         pinned = self.fixture.plan | {'google_ai_follow_sensitive': False, 'google_ai_select': True,
@@ -165,39 +412,48 @@ class DedicatedPoolsTest(unittest.TestCase):
             with self.subTest(client=target):
                 groups = {g['name']: g for g in cfg[target]['proxy-groups']}
                 for name in (aggregate.MANUAL, aggregate.TRADING_MANUAL, aggregate.SOCIAL_MANUAL):
-                    self.assertIn('spare/Reality', groups[name]['proxies'])
+                    self.assertIn('manualsrv/Reality', groups[name]['proxies'])
                 automatic = {n for g in groups.values() if g['type'] != 'select' for n in g['proxies']}
-                self.assertFalse(any(n.startswith('spare/') for n in automatic))
+                self.assertFalse(any(n.startswith('manualsrv/') for n in automatic))
                 outputs = {p.name for p in self.fixture.output(target=target).parent.glob('routing-*.yaml')}
                 self.assertEqual(outputs, {'routing-cstone.yaml', 'routing-gcloud.yaml', 'routing-lax.yaml'})
-        for value, error in ((['missing'], '手动服务器必须存在'), (['spare', 'spare'], 'manual_only_sources'),
-                             (['hk'], '不能用作指定出口'), ('spare', 'manual_only_sources')):
+        for value, error in ((['missing'], '手动服务器必须存在'), (['manualsrv', 'manualsrv'], 'manual_only_sources'),
+                             (['tradesrv'], '不能用作指定出口'), ('manualsrv', 'manual_only_sources')):
             with self.subTest(manual_only=value):
                 self.fixture.plan['manual_only_sources'] = value
                 self.fixture.save_plan()
                 with self.assertRaisesRegex(ValueError, error):
                     self.fixture.generate()
 
-    def test_trading_client_process_rules_match_only_the_two_apps(self):
-        cfg = self.render()
-        regex = next(r for r in cfg['mihomo']['rules'] if r.startswith('PROCESS-PATH-REGEX,') and 'TradingView' in r)
-        pattern = re.compile(regex.split(',')[1])
-        for path in ('/Applications/TradingView.app/Contents/MacOS/TradingView',
-                     '/Applications/TradingView.app/Contents/Frameworks/TradingView Helper.app/Contents/MacOS/TradingView Helper',
-                     '/Users/someone/Applications/IBKR Desktop/IBKR Desktop.app/Contents/MacOS/JavaApplicationStub',
-                     '/Users/someone/Applications/IBKR Desktop/.install4j/jre.bundle/Contents/Home/bin/java',
-                     '/Users/someone/Applications/IBKR Desktop/lib/qt/Frameworks/QtWebEngineCore.framework/Versions/A/'
-                     'Helpers/QtWebEngineProcess.app/Contents/MacOS/QtWebEngineProcess',
-                     '/Applications/IBKR Desktop/IBKR Desktop.app/Contents/MacOS/JavaApplicationStub'):
-            self.assertTrue(pattern.match(path), path)
-        for path in ('/Applications/Other.app/Contents/MacOS/JavaApplicationStub',
-                     '/usr/bin/java', '/Applications/TradingViewer.app/Contents/MacOS/x',
-                     '/Applications/Qt Creator.app/Contents/Frameworks/QtWebEngineProcess',
-                     '/tmp/Applications/TradingView.app/x', '/Users/a/b/Applications/IBKR Desktop/x'):
-            self.assertFalse(pattern.match(path), path)
-        stash = [r for r in cfg['stash']['rules'] if r.startswith('PROCESS-NAME,') and r.endswith(aggregate.TRADING)]
-        self.assertEqual(stash, [f'PROCESS-NAME,/Applications/TradingView.app/,{aggregate.TRADING}',
-                                 f'PROCESS-NAME,/Applications/IBKR Desktop/IBKR Desktop.app/,{aggregate.TRADING}'])
+    def test_trading_and_ordinary_catalogs_share_no_domain(self):
+        def entries(path):
+            return [(kind, value) for service in json.loads(path.read_text()).values()
+                    for field, kind in (('domains', 'DOMAIN'), ('suffixes', 'DOMAIN-SUFFIX')) for value in service[field]]
+        trading, ordinary = entries(ordinary_policy.TRADING_DATA), entries(ordinary_policy.DATA)
+        self.assertTrue(trading and ordinary)
+        for kind, value in trading:
+            for other_kind, other in ordinary:
+                self.assertFalse(ordinary_policy.domain_overlap(kind, value, other_kind, other), (value, other))
+
+    def test_trading_catalog_gets_the_same_validation_as_the_ordinary_one(self):
+        catalog = self.fixture.root / 'trading.json'
+        protected = [('DOMAIN-SUFFIX', 'openai.com')]
+        for suffix, message in (('googleapis.com', '共享云'), ('openai.com', '敏感域名重叠'),
+                                ('Bad_Host.com', '格式无效'), ('nodot', '格式无效')):
+            catalog.write_text(json.dumps({'t': {'domains': [], 'suffixes': [suffix], 'ip_cidrs': []}}))
+            with self.assertRaisesRegex(ValueError, message):
+                ordinary_policy.ordinary_rules(aggregate.TRADING, protected, catalog=catalog)
+        catalog.write_text(json.dumps({'a': {'domains': [], 'suffixes': ['dup.example.com'], 'ip_cidrs': []},
+                                       'b': {'domains': [], 'suffixes': ['dup.example.com'], 'ip_cidrs': []}}))
+        with self.assertRaisesRegex(ValueError, '重复'):
+            ordinary_policy.ordinary_rules(aggregate.TRADING, protected, catalog=catalog)
+        # Generation applies it too, against the AI/sensitive hosts of the finished rule list.
+        for suffix, message in (('googleapis.com', '共享云'), ('openai.com', '敏感域名重叠')):
+            catalog.write_text(json.dumps({'t': {'domains': [], 'suffixes': [suffix], 'ip_cidrs': []}}))
+            with mock.patch.object(aggregate, 'TRADING_DATA', catalog):
+                with self.assertRaisesRegex(ValueError, message):
+                    self.fixture.generate()
+            self.assert_not_written()
 
 
 if __name__ == '__main__':

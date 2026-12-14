@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 
 DATA = Path(__file__).with_name('ordinary-services.json')
+TRADING_DATA = Path(__file__).with_name('trading-services.json')
 RULESETS = Path(__file__).with_name('ordinary-rulesets.json')
 SHARED_ROOTS = {'google.com', 'googleapis.com', 'gstatic.com', 'googleusercontent.com',
                 'ggpht.com', 'cloudfront.net', 'amazonaws.com', 'cloudflare.com',
@@ -22,9 +23,9 @@ def domain_overlap(kind, value, protected_kind, protected_value):
             or (protected_kind == 'DOMAIN-SUFFIX' and value.endswith('.' + protected_value)))
 
 
-def ordinary_rules(group, protected, *, service_groups=None):
-    """Compile a reviewed catalog, rejecting broad clouds and sensitive overlap."""
-    services = json.loads(DATA.read_text())
+def ordinary_rules(group, protected, *, service_groups=None, catalog=None):
+    """Compile a reviewed catalog (default: ordinary), rejecting broad clouds and sensitive overlap."""
+    services = json.loads((catalog or DATA).read_text())
     if not isinstance(services, dict) or not services:
         raise ValueError('普通海外服务清单必须为非空对象')
     lines, seen = [], set()

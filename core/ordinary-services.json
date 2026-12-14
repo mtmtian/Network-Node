@@ -8,10 +8,13 @@
       "ytimg.com",
       "youtubei.googleapis.com",
       "youtube.googleapis.com",
-      "youtubeembeddedplayer.googleapis.com"
+      "youtubeembeddedplayer.googleapis.com",
+      "youtubekids.com",
+      "yt.be"
     ],
     "domains": [
-      "yt3.googleusercontent.com"
+      "yt3.googleusercontent.com",
+      "yt3.ggpht.com"
     ],
     "ip_cidrs": []
   },
@@ -41,7 +44,9 @@
       "telegra.ph",
       "telesco.pe",
       "telegram-cdn.org",
-      "cdn-telegram.org"
+      "cdn-telegram.org",
+      "tx.me",
+      "telegram.space"
     ],
     "domains": [],
     "ip_cidrs": [
@@ -60,30 +65,6 @@
       "2001:b28:f23c::/48",
       "2a0a:f280::/32"
     ]
-  },
-  "ibkr": {
-    "suffixes": [
-      "interactivebrokers.com",
-      "ibkr.com",
-      "interactivebrokers.co.uk",
-      "interactivebrokers.com.au",
-      "interactivebrokers.co.in",
-      "interactivebrokers.co.jp",
-      "interactivebrokers.com.hk",
-      "ibkr.com.hk",
-      "ibkr.eu",
-      "ibllc.com"
-    ],
-    "domains": [],
-    "ip_cidrs": []
-  },
-  "tradingview": {
-    "suffixes": [
-      "tradingview.com",
-      "tradingview-widget.com"
-    ],
-    "domains": [],
-    "ip_cidrs": []
   },
   "spotify": {
     "suffixes": [

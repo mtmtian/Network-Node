@@ -22,7 +22,7 @@ from aggregate_balanced import (
 )
 from client_snapshot import snapshot_nodes
 from sensitive_policy import domain_rules, app_rules
-from ordinary_policy import ordinary_rules, ordinary_providers
+from ordinary_policy import TRADING_DATA, ordinary_rules, ordinary_providers
 from profile_lock import profile_lock
 from settings import DEVICE, NAME, load_settings, validate
 
@@ -79,16 +79,28 @@ def dedicated_pool(nodes, first):
     return pool
 
 
+TRADING_CLIENT_PATHS = (
+    '/Applications/TradingView.app/Contents/MacOS/TradingView',
+    '/Applications/TradingView.app/Contents/Frameworks/TradingView Helper.app/Contents/MacOS/TradingView Helper',
+    '/Applications/IBKR Desktop/IBKR Desktop.app/Contents/MacOS/JavaApplicationStub',
+    '/Applications/IBKR Desktop/.install4j/jre.bundle/Contents/Home/bin/java',
+    '/Applications/IBKR Desktop/lib/qt/Frameworks/QtWebEngineCore.framework/Versions/A/Helpers/'
+    'QtWebEngineProcess.app/Contents/MacOS/QtWebEngineProcess',
+)
+
+
 def trading_app_rules(target, device, group):
-    """Catch leftover connections of the trading clients after every domain rule."""
-    if device != 'mac':
+    """Mihomo only: send trading-client connections that carry no host name to the trading group.
+
+    Mihomo parses every parenthesis in a logic payload, so the regex has no comma and only
+    one balanced group. Stash gets no process rule; its docs do not say PROCESS-NAME works
+    inside AND or how an empty host matches, so it relies on the domain rules alone.
+    """
+    if target != 'mihomo' or device != 'mac':
         return ''
-    if target == 'stash':
-        # Stash matches App bundle prefixes and has no path regex.
-        return ''.join(f'  - PROCESS-NAME,/Applications/{app}/,{group}\n'
-                       for app in ('TradingView.app', 'IBKR Desktop/IBKR Desktop.app'))
-    # The IBKR folder also holds its bundled JRE and Qt web helper outside the .app bundle.
-    return f'  - PROCESS-PATH-REGEX,^(/Users/[^/]+)?/Applications/(TradingView[.]app|IBKR Desktop)/,{group}\n'
+    executables = '|'.join(path.replace('.', r'\.') for path in TRADING_CLIENT_PATHS)
+    regex = rf'^(?:/Users/[^/]+)?(?:{executables})$'
+    return f'  - AND,((PROCESS-PATH-REGEX,{regex}),(NOT,((DOMAIN-REGEX,.)))),{group}\n'
 
 
 def quote(value):
@@ -144,16 +156,14 @@ def load_plan(root, profile):
     alternatives = plan.pop('trading_manual_alternatives', False)
     if not isinstance(alternatives, bool) or (alternatives and not trading):
         raise ValueError('交易备选协议需要 trading_proxy 和布尔开关')
-    social_protocol = plan.pop('social_protocol', None)
-    if social_protocol is not None and (not social or social_protocol not in ('HY2', 'Reality', 'AnyTLS', 'CDN')):
-        raise ValueError('social_protocol 需要有效协议与已启用的社媒分流')
+    if 'social_protocol' in plan:
+        raise ValueError('social_protocol 已移除：社媒必须用 social_proxy 指定独立于交易的服务器')
     social_proxy = plan.pop('social_proxy', None)
-    if social_proxy is not None and (not social or social_protocol is not None or not isinstance(social_proxy, str)
+    if social_proxy is not None and (not social or not isinstance(social_proxy, str)
                                      or not TRADING_EXIT.fullmatch(social_proxy)):
-        raise ValueError('social_proxy 需要服务器别名/协议节点与已启用的社媒分流，且不能与 social_protocol 并用')
-    if social_protocol is not None:
-        # The protocol-only form keeps social on the trading server.
-        social_proxy = trading.split('/')[0] + '/' + social_protocol
+        raise ValueError('social_proxy 需要服务器别名/协议节点与已启用的社媒分流')
+    if social and (social_proxy is None or social_proxy.partition('/')[0] == trading.partition('/')[0]):
+        raise ValueError('社媒必须用 social_proxy 指定独立于 trading_proxy 的服务器，不能与交易共用')
     manual_only = plan.pop('manual_only_sources', [])
     if (not isinstance(manual_only, list)
             or any(not isinstance(name, str) or not NAME.fullmatch(name) for name in manual_only)
@@ -324,12 +334,19 @@ def group(name, kind, proxies, target):
 
 
 def groups(nodes, sensitive, target, *, daily=False, google_default=None, trading_proxy=None,
-           social_proxy=None, manual_only_sources=()):
+           social_proxy=None, manual_only_sources=(), standalone=False):
     manual_only = tuple(f'{alias}/' for alias in manual_only_sources)
     # Dedicated trading/social servers stay out of the shared auto and Google AI groups.
     prefix = tuple(p.partition('/')[0] + '/' for p in (trading_proxy, social_proxy) if p)
     general_nodes = [name for name in nodes if (not prefix or not name.startswith(prefix)) and not name.startswith(manual_only)]
-    auto = [name for name in general_nodes if not name.endswith('/Reality-WARP')]
+    # Servers kept for sensitive traffic never join the latency pool; a standalone file has only its own server.
+    reserved = () if standalone else tuple(n.partition('/')[0] + '/' for n in sensitive)
+    auto = [name for name in general_nodes if not name.endswith('/Reality-WARP')
+            and not name.startswith(reserved) and server_verified(nodes[name])]
+    if not auto:
+        raise ValueError('⚡ 自动测速没有可用节点：需要至少一台非敏感、非交易、非社媒、非手动专用服务器上已校验证书的节点')
+    if not daily and not all(server_verified(nodes[name]) for name in sensitive):
+        raise ValueError('敏感服务主备节点必须已校验服务器证书')
     selections = [(AI, [SENSITIVE])]
     dedicated = []
     if google_default is not None:
@@ -343,10 +360,8 @@ def groups(nodes, sensitive, target, *, daily=False, google_default=None, tradin
                       (TRADING_MANUAL, 'select', list(dict.fromkeys([*pool, *nodes])))]
     if social_proxy:
         pool = dedicated_pool(nodes, social_proxy)
-        # Keep the trading server out of every latency test, even when social shares it.
-        shared_server = trading_proxy and social_proxy.partition('/')[0] == trading_proxy.partition('/')[0]
         selections.append((SOCIAL, [SOCIAL_AUTO, SOCIAL_MANUAL]))
-        dedicated += [(SOCIAL_AUTO, 'fallback' if shared_server else 'url-test', pool),
+        dedicated += [(SOCIAL_AUTO, 'url-test', pool),
                       (SOCIAL_MANUAL, 'select', list(dict.fromkeys([*pool, *nodes])))]
     selections.extend([(OVERSEAS, [AUTO, SENSITIVE, MANUAL]), (CN, ['DIRECT', SENSITIVE, MANUAL]),
                        (APPLE, ['DIRECT', OVERSEAS, SENSITIVE] if daily else [SENSITIVE, MANUAL]),
@@ -402,7 +417,7 @@ def dns_policy(rules, *, daily=False, general_dns=None, pinned_google_ai=False):
 
 def compose(profile, device, target, nodes, sensitive, *, main_policy='strict', agy_proxy=None, split=None,
             stash_proxy=None, google_select=False, trading_proxy=None, social_services=(), social_proxy=None, manual_only_sources=(),
-            google_follow=False, unmatched_overseas=False):
+            google_follow=False, unmatched_overseas=False, standalone=False):
     daily = target == 'mihomo' and main_policy == 'daily'
     balanced = target == 'mihomo' and main_policy == 'balanced'
     if agy_proxy is not None and (agy_proxy not in nodes or agy_proxy not in sensitive):
@@ -421,7 +436,7 @@ def compose(profile, device, target, nodes, sensitive, *, main_policy='strict', 
     template = (CORE / 'client.yaml.tmpl').read_text()
     rule_template = (CORE / 'aggregate-rules.yaml.tmpl').read_text()
     revision_files = ('sensitive_policy.py', 'sensitive-services.json', 'ordinary_policy.py',
-                      'ordinary-services.json', 'ordinary-rulesets.json', 'client_policy.py',
+                      'ordinary-services.json', 'trading-services.json', 'ordinary-rulesets.json', 'client_policy.py',
                       'aggregate_daily.py', 'aggregate_balanced.py')
     revision = hashlib.sha256(template.encode() + rule_template.encode() + Path(__file__).read_bytes()
                               + b''.join((CORE / f).read_bytes() for f in revision_files)).hexdigest()[:12]
@@ -440,8 +455,6 @@ def compose(profile, device, target, nodes, sensitive, *, main_policy='strict', 
                       f'    url: "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/{name}.mrs"\n'
                       f'    path: ./ruleset/meta_{name}.mrs\n    interval: 86400\n')
     service_groups = dict.fromkeys(social_services, SOCIAL)
-    if trading_proxy:
-        service_groups.update(ibkr=TRADING, tradingview=TRADING)
     ordinary_provider_text, ordinary_refs = ordinary_providers(
         OVERSEAS, target=target, download_proxy=OVERSEAS if daily else SENSITIVE,
         service_groups=service_groups)
@@ -461,7 +474,7 @@ def compose(profile, device, target, nodes, sensitive, *, main_policy='strict', 
         # Preserve the previous exclusion of whole branded TLD namespaces.
         ORDINARY_EXCLUSIONS='\n'.join(f'  - DOMAIN-SUFFIX,{d},{SENSITIVE}'
                                       for d in ('bbc', 'bloomberg', 'hbo', 'playstation', 'xbox')),
-        ORDINARY_LOCAL_RULES='', ORDINARY_RULESET_RULES=ordinary_refs.rstrip())
+        ORDINARY_LOCAL_RULES='', TRADING_RULES='', ORDINARY_RULESET_RULES=ordinary_refs.rstrip())
     values.update(CAPTIVE_RULE='', OVERSEAS_DNS_RULES='', ADDITIONAL_AI_RULES='', APPLE_TIME_RULE='',
                   SIRI_RULE='', RELAY_RULES='', APPLE_RULES='', CN_IP_RULES='',
                   TRADING_APP_RULES=trading_app_rules(target, device, TRADING) if trading_proxy else '',
@@ -496,6 +509,8 @@ def compose(profile, device, target, nodes, sensitive, *, main_policy='strict', 
         protected.append(('DOMAIN', 'geminiweb-pa.clients6.google.com'))
         if split or stash_proxy is not None:
             protected.extend(('DOMAIN', host) for host in STUDIO_BACKENDS)
+    values['TRADING_RULES'] = ordinary_rules(
+        TRADING if trading_proxy else OVERSEAS, protected, catalog=TRADING_DATA).rstrip()
     values['ORDINARY_LOCAL_RULES'] = ordinary_rules(
         OVERSEAS, protected, service_groups=service_groups).rstrip()
     rules = rule_template.format(**values)
@@ -524,8 +539,8 @@ def compose(profile, device, target, nodes, sensitive, *, main_policy='strict', 
             '    - ::1/128\n    - fc00::/7\n    - fe80::/10\n'
             '  dns-hijack:\n')
     group_text = groups(nodes, sensitive, target, daily=daily or balanced, google_default=google_default,
-                        trading_proxy=trading_proxy, social_proxy=(social_proxy or trading_proxy) if social_services else None,
-                        manual_only_sources=manual_only_sources)
+                        trading_proxy=trading_proxy, social_proxy=social_proxy if social_services else None,
+                        manual_only_sources=manual_only_sources, standalone=standalone)
     config = (header + '\n\nproxies:\n' + '\n'.join(nodes.values()) + '\n'
               + group_text + 'rule-providers:\n' + providers + '\nrules:\n' + rules)
     return protect_lightpanda(config, target)
@@ -633,7 +648,7 @@ def generate(root, profile, *, target=None, check=False, publish_to=None):
                         child_name = f'{profile}-{alias}'
                         if not NAME.fullmatch(child_name):
                             raise ValueError('单服务器文件名超过长度限制')
-                        child = compose(profile, 'mac', client, selected, preferred)
+                        child = compose(profile, 'mac', client, selected, preferred, standalone=True)
                         child = child.replace('# Network-Node config — device: mac', '# Network-Node shared client config', 1)
                         child += f'\n# Standalone server: {alias}; source: {profile}\n'
                         rendered[directory / (child_name + '.yaml')] = child
