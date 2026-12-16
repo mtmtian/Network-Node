@@ -103,21 +103,24 @@ class DedicatedPoolsTest(DedicatedFixture):
                 nodes = [p['name'] for p in cfg['proxies']]
                 groups = {g['name']: g for g in cfg['proxy-groups']}
                 self.assertNotIn(aggregate.GOOGLE_AI, groups)
-                self.assertEqual(groups[aggregate.TRADING]['proxies'], [aggregate.TRADING_AUTO, aggregate.TRADING_MANUAL])
+                self.assertEqual(len(cfg['proxy-groups']), 12)
+                self.assertNotIn(aggregate.TRADING_MANUAL, groups)
+                self.assertNotIn(aggregate.SOCIAL_MANUAL, groups)
+                self.assertEqual({name for name, group in groups.items() if 'hidden' in group},
+                                 {aggregate.TRADING_AUTO, aggregate.SOCIAL_AUTO})
+                for name in (aggregate.TRADING_AUTO, aggregate.SOCIAL_AUTO):
+                    self.assertIs(groups[name]['hidden'], True)
+                for name in (aggregate.TRADING, aggregate.SOCIAL, aggregate.MANUAL):
+                    self.assertEqual(groups[name]['type'], 'select')
+                self.assertEqual(groups[aggregate.TRADING]['proxies'], [aggregate.TRADING_AUTO, aggregate.MANUAL])
                 self.assertEqual(groups[aggregate.TRADING_AUTO]['type'], 'fallback')
                 # Reality first, pinned HY2 as same-server backup; unverified AnyTLS never automatic.
                 self.assertEqual(groups[aggregate.TRADING_AUTO]['proxies'], ['tradesrv/Reality', 'tradesrv/HY2'])
-                self.assertEqual(groups[aggregate.SOCIAL]['proxies'], [aggregate.SOCIAL_AUTO, aggregate.SOCIAL_MANUAL])
+                self.assertEqual(groups[aggregate.SOCIAL]['proxies'], [aggregate.SOCIAL_AUTO, aggregate.MANUAL])
                 self.assertEqual(groups[aggregate.SOCIAL_AUTO]['type'], 'url-test')
                 self.assertEqual(groups[aggregate.SOCIAL_AUTO]['proxies'], ['socialsrv/HY2', 'socialsrv/Reality'])
-                for name, first in ((aggregate.TRADING_MANUAL, ['tradesrv/Reality', 'tradesrv/HY2']),
-                                    (aggregate.SOCIAL_MANUAL, ['socialsrv/HY2', 'socialsrv/Reality'])):
-                    # Every node, own pool first, and no other group, so a rescue choice moves nothing else.
-                    members = groups[name]['proxies']
-                    self.assertEqual(members[:2], first)
-                    self.assertEqual(sorted(members), sorted(nodes))
                 for name in ('tradesrv/AnyTLS', 'socialsrv/AnyTLS', 'manualsrv/Reality', 'cstone/Reality'):
-                    self.assertIn(name, groups[aggregate.TRADING_MANUAL]['proxies'])
+                    self.assertIn(name, groups[aggregate.MANUAL]['proxies'])
                 self.assertEqual(groups[aggregate.MANUAL]['proxies'], nodes)
                 self.assertEqual(groups[aggregate.OVERSEAS]['proxies'],
                                  [aggregate.AUTO, aggregate.SENSITIVE, aggregate.MANUAL])
@@ -455,8 +458,9 @@ class DedicatedPoolsTest(DedicatedFixture):
         for target in CLIENTS:
             with self.subTest(client=target):
                 groups = {g['name']: g for g in cfg[target]['proxy-groups']}
-                for name in (aggregate.MANUAL, aggregate.TRADING_MANUAL, aggregate.SOCIAL_MANUAL):
-                    self.assertIn('manualsrv/Reality', groups[name]['proxies'])
+                self.assertIn('manualsrv/Reality', groups[aggregate.MANUAL]['proxies'])
+                for name in (aggregate.TRADING, aggregate.SOCIAL):
+                    self.assertIn(aggregate.MANUAL, groups[name]['proxies'])
                 automatic = {n for g in groups.values() if g['type'] != 'select' for n in g['proxies']}
                 self.assertFalse(any(n.startswith('manualsrv/') for n in automatic))
                 outputs = {p.name for p in self.fixture.output(target=target).parent.glob('routing-*.yaml')}

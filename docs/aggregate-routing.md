@@ -107,8 +107,8 @@ python3 aggregate.py render --profile routing
 
 在汇总计划的 `sources` 加入独立服务器，再设置可选的 `"trading_proxy": "tradesrv/Reality"`。主配置会出现「📈 交易」策略组，只有两个选项：
 
-- 「📈 交易·主备」（默认）：fallback，固定为同一服务器上的 Reality → 已校验 HY2，所以 `trading_proxy` 必须写成 `<别名>/Reality`，写 HY2、AnyTLS 或 CDN 会停止生成。Reality 以公钥认证；HY2 带证书指纹或由 CA 校验（`skip-cert-verify: false`）才算已校验，未校验的 HY2 不加入；AnyTLS 和 CDN 永远不进入自动组。Reality 节点缺失或未校验时停止生成。
-- 「📈 交易·手动」：列出主配置全部节点（本组节点在前），用于交易服务器故障时临时换到其他地区。它不引用其他策略组，手选它不会改变普通海外、社媒或敏感组。
+- 「📈 交易·主备」（默认）使用 fallback，固定为同一服务器上的 Reality → 已校验 HY2，所以 `trading_proxy` 必须写成 `<别名>/Reality`，写 HY2、AnyTLS 或 CDN 会停止生成。Reality 以公钥认证，HY2 带证书指纹或由 CA 校验（`skip-cert-verify: false`）才算已校验，未校验的 HY2 不加入。AnyTLS 和 CDN 永远不进入自动组。Reality 节点缺失或未校验时停止生成。
+- 「🔧 手动选择」列出主配置全部节点，用于交易服务器故障时临时换到其他地区。切换这里的节点会同时影响所有当前选用「🔧 手动选择」的组。
 
 **域名规则（两端）。** 域名清单在 `core/trading-services.json`（IBKR 含 `ibllc.com`、`ibllc.com.cn` 交易网关及各地区站点，TradingView 含 `tradingview-widget.com`），与 `core/ordinary-services.json` 使用同一格式、同一套校验（格式、共享云根域、与 AI/敏感域名重叠、重复），两份清单不得共有任何域名。它们渲染为单独一块，位置在第 2 层（DNS 基础设施与规则下载）之后、第 3 层敏感服务之前，因此排在 `RULE-SET,cn`、地区规则、`GEOSITE`、关键词、端口和 ASN 规则之前，不会被国内规则集抢走（例如 `interactivebrokers.hk` 同时出现在国内域名集合里）。这一块始终生成：配置了 `trading_proxy` 时指向「📈 交易」，否则指向「🌐 普通海外」，单服务器文件也一样。域名按后缀匹配整段，`evilibllc.com`、`ibllc.com.evil.cn` 这类相似域名不会命中。
 
@@ -118,13 +118,15 @@ python3 aggregate.py render --profile routing
 
 使用 `trading_proxy` 的服务器别名必须独立于敏感服务和 Google AI，也不能与社媒服务器相同。独立指服务器本身：两个别名即使分属不同 profile，只要共用同一服务器地址、CDN 主机名或 Reality 公钥，生成就会失败。
 
-交易服务器不进入「⚡ 自动测速」和 Google AI 选项；「🔧 手动选择」、「📈 交易·手动」和「💬 社媒·手动」仍可明确选择它。未配置 `trading_proxy` 时，IBKR 和 TradingView 继续走普通海外。
+交易服务器不进入「⚡ 自动测速」和 Google AI 选项。通过「🔧 手动选择」仍可明确选择它。未配置 `trading_proxy` 时，IBKR 和 TradingView 继续走普通海外。
 
 ## 社媒专用服务器
 
 已配置 `trading_proxy` 的主配置可额外设置 `"social_services": ["youtube", "telegram", "threads"]` 和 `"social_proxy": "socialsrv/HY2"`。`social_proxy` 必须是 `sources` 中独立于交易、敏感服务和 Google AI 的另一台服务器，并且写成 `<别名>/Reality` 或 `<别名>/HY2`（AnyTLS、CDN 不接受）。启用社媒却不写 `social_proxy`，或 `social_proxy` 与 `trading_proxy` 在同一服务器，都会停止生成：社媒不再与交易共用服务器，交易服务器只承载交易流量。旧的 `social_protocol`（让社媒留在交易服务器、只换协议）已移除；计划里出现它会报错，需要改为 `social_proxy` 指向社媒自己的服务器。
 
-两端会为所列服务生成唯一的社媒入口「💬 社媒」，选项为「💬 社媒·自动测速」（默认，在社媒服务器已校验的 Reality、HY2 之间 url-test）和「💬 社媒·手动」（全部节点，不联动其他组）。YouTube Music 使用现有 YouTube 专用域名，Telegram 复用已有域名和公网网段，Threads 复用固定版本的专用规则集。
+两端会为所列服务生成唯一的社媒入口「💬 社媒」，选项为「💬 社媒·自动测速」（默认，在社媒服务器已校验的 Reality、HY2 之间 url-test）和「🔧 手动选择」（与交易等组共享全部节点）。YouTube Music 使用现有 YouTube 专用域名，Telegram 复用已有域名和公网网段，Threads 复用固定版本的专用规则集。
+
+只有「📈 交易·主备」和「💬 社媒·自动测速」带有 `hidden: true`。它们仍是各自父组的首选项。[Stash](https://stash.wiki/proxy-protocols/proxy-groups#隐藏策略组) 会在外层列表隐藏这两个组，[Mihomo](https://wiki.metacubex.one/en/config/proxy-groups/) 通过 API 返回隐藏标记，显示效果取决于前端支持。
 
 Threads 可单独选入本组。共享 Meta 资源、其他 AI、通用登录依赖、规则下载和未匹配流量继续遵守原规则。可另外启用 `x`。X 与站内 Grok 共用 `x.com`，启用 `x` 时两者的请求都会跟随该域名。`grok` 不再是社媒选项：`social_services` 里出现它会报错并提示迁移（删除即可）。Grok 专用域名 `grok.com`、`api.x.ai` 及其他 `x.ai` 子域、Grokipedia 无论怎样配置都走「🤖 AI / Meta 服务」，x.com 上的 Grok 跟随 X。
 

@@ -339,10 +339,12 @@ def collect_nodes(root, plan, target):
     return nodes, claims
 
 
-def group(name, kind, proxies, target):
+def group(name, kind, proxies, target, *, hidden=False):
     if not proxies:
         raise ValueError('禁止生成空策略组，避免客户端将它视为直连')
     text = f'  - name: {quote(name)}\n    type: {kind}\n'
+    if hidden:
+        text += '    hidden: true\n'
     if kind != 'select':
         text += f'    interval: {60 if kind == "fallback" else 300}\n    lazy: false\n'
         if target == 'mihomo':
@@ -373,15 +375,12 @@ def groups(nodes, sensitive, target, *, daily=False, google_default=None, tradin
         selections.append((GOOGLE_AI, [google_default, *other_nodes]))
     if trading_proxy:
         pool = dedicated_pool(fields, trading_proxy, target)
-        selections.append((TRADING, [TRADING_AUTO, TRADING_MANUAL]))
-        # Ordered same-server failover; the manual rescue list never moves another group's choice.
-        dedicated += [(TRADING_AUTO, 'fallback', pool),
-                      (TRADING_MANUAL, 'select', list(dict.fromkeys([*pool, *nodes])))]
+        selections.append((TRADING, [TRADING_AUTO, MANUAL]))
+        dedicated.append((TRADING_AUTO, 'fallback', pool))
     if social_proxy:
         pool = dedicated_pool(fields, social_proxy, target)
-        selections.append((SOCIAL, [SOCIAL_AUTO, SOCIAL_MANUAL]))
-        dedicated += [(SOCIAL_AUTO, 'url-test', pool),
-                      (SOCIAL_MANUAL, 'select', list(dict.fromkeys([*pool, *nodes])))]
+        selections.append((SOCIAL, [SOCIAL_AUTO, MANUAL]))
+        dedicated.append((SOCIAL_AUTO, 'url-test', pool))
     selections.extend([(OVERSEAS, [AUTO, SENSITIVE, MANUAL]), (CN, ['DIRECT', SENSITIVE, MANUAL]),
                        (APPLE, ['DIRECT', OVERSEAS, SENSITIVE] if daily else [SENSITIVE, MANUAL]),
                        (ADS, ['REJECT', SENSITIVE, MANUAL, 'DIRECT'])])
@@ -389,7 +388,7 @@ def groups(nodes, sensitive, target, *, daily=False, google_default=None, tradin
             + group(SENSITIVE, 'select' if daily else 'fallback', sensitive, target)
             + group(AUTO, 'url-test', auto, target)
             + group(MANUAL, 'select', nodes, target)
-            + ''.join(group(n, kind, members, target) for n, kind, members in dedicated))
+            + ''.join(group(n, kind, members, target, hidden=True) for n, kind, members in dedicated))
 
 
 def dns_policy(rules, *, daily=False, general_dns=None, pinned_google_ai=False):
