@@ -16,7 +16,9 @@ python3 subscription.py import --profile routing
 
 `import` 从钥匙串读取令牌，通过标准输入调用 macOS URL handler，使用 `clash-verge://install-config?url=...`。通用 `clash://` 可能被其他客户端注册，因此这里明确指定 Verge。copy-link 每次复制一个链接；日常仅需主配置。系统接受 URL 请求不等于客户端下载成功，必要时使用 copy-link 手动粘贴。已有同一订阅时无需重复导入。调用后客户端可能直接添加订阅；若客户端尚无当前配置，还可能选中它。工具不会主动开启 TUN 或系统代理。未执行导入前不能宣称客户端已经导入或运行通过。
 
-单 VPS 文件从主配置同源生成，例如 `routing-cstone`、`routing-lax`、`routing-gcloud`。使用 `python3 subscription.py publish --profile routing --server gcloud` 发布，copy-link/import/verify 同样接受 --server。共享计划开启 standalone 后，render/check 同时处理所有文件。详见 [单服务器输出](../../docs/aggregate-routing.md#按主配置节点生成单服务器文件)。
+当前 `routing` 计划已暂停 GCloud。更新主订阅不会撤销已发布的 `routing-gcloud` 独立订阅，旧链接仍可读取。
+
+共享计划开启 `standalone` 后，render/check 同时处理主配置和当前单 VPS 文件。单独发布时显式指定服务器，例如 `python3 subscription.py publish --profile routing --server cstone`。copy-link/import/verify 同样接受 `--server`。详见[单服务器输出](../../docs/aggregate-routing.md#按主配置节点生成单服务器文件)。
 
 `set-token` 首次生成 256-bit 随机令牌并保存在 macOS 钥匙串（服务名 `Network-Node subscriptions`）；已有令牌会复用，不会无故失效旧链接。云端 secret 仅存 SHA256 校验值。完整订阅 URL 属于密码，不写普通文件、命令参数、日志或回复；剪贴板和客户端订阅数据库需要保密。若需撤销泄露令牌，应明确轮换钥匙串条目与云端校验值，并重新导入所有客户端；重新运行 set-token 本身不是轮换。
 

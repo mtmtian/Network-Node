@@ -136,20 +136,20 @@ Threads 可单独选入本组。共享 Meta 资源、其他 AI、通用登录依
 
 ## 按主配置节点生成单服务器文件
 
-共享计划设置 `"standalone": true` 后，默认 render 同时生成主配置与每个服务器别名的独立文件，每份都有 Stash / Mihomo 两种格式。例如 `routing-cstone.yaml`、`routing-lax.yaml`、`routing-gcloud.yaml`；文件名的 routing 表示来自主配置，后缀是服务器名，不是设备名。交易、社媒和 `manual_only_sources` 服务器不生成单服务器文件，它们只出现在主配置里。
+共享计划设置 `"standalone": true` 后，默认 render 同时生成主配置与符合条件的服务器独立文件，每份都有 Stash / Mihomo 两种格式。文件名的 routing 表示来自主配置，后缀是服务器名。交易、社媒和 `manual_only_sources` 服务器只出现在主配置里。
+
+当前 `routing` 计划已暂停 GCloud，敏感组只保留 `cstone/Reality`，没有备用出口。两种客户端都只生成 `routing.yaml`、`routing-cstone.yaml` 和 `routing-lax.yaml`。上文含 GCloud 的示例仅说明计划写法。
 
 单服务器文件直接复用主配置当次生成的节点与凭据，不再从旧部署目录另取一份节点。默认与严格主配置共用 DNS、规则和规则集；启用 daily 时，仅主配置使用日常策略，单服务器仍保持严格策略。每个节点必须采用合法的 `server/protocol` 名称；会检查每台服务器可用的 Reality/CDN 敏感出口，无可用出口则停止生成。AI 优先复用主配置在该服务器上指定的线路；该服务器不在主配置敏感主备中时，单机文件使用其 Reality/CDN。这只是单机使用方式，不代表该出口具有住宅属性或已通过 AI 账号风控。单机文件无法提供跨服务器主备；主配置仍是日常推荐。
 
 ```bash
 python3 aggregate.py render --profile routing
 python3 aggregate.py check --profile routing
-# 将主配置与三台服务器的 Stash 文件一起发布到 iCloud
+# 将主配置与两份单服务器 Stash 文件一起发布到 iCloud
 python3 aggregate.py publish --profile routing --client stash
 # 每个 HTTPS 发布显式指定需要的服务器
 python3 subscription.py publish --profile routing --server cstone
 python3 subscription.py publish --profile routing --server lax
-python3 subscription.py publish --profile routing --server gcloud
-python3 subscription.py copy-link --profile routing --server gcloud
 ```
 
 历史部署目录不是当前汇总节点的清单。以主配置中的服务器别名为准，使用带主配置前缀的单机文件，避免误选历史部署生成的同名文件。退役节点或旧分设备输出不自动删除，清理前核对使用者及归属。
