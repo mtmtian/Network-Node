@@ -132,7 +132,7 @@ class AggregateTest(unittest.TestCase):
         catalog = json.loads(ordinary_policy.TRADING_DATA.read_text())
         pinned = {domain for service in catalog.values() for domain in service['suffixes']}
         dedicated = ['tradesrv/Reality', 'tradesrv/HY2']
-        own = {aggregate.TRADING, aggregate.TRADING_AUTO, aggregate.TRADING_MANUAL}
+        own = {aggregate.TRADING, aggregate.TRADING_AUTO}
         for target in clients:
             with self.subTest(client=target):
                 path = self.output(target=target)
@@ -142,12 +142,12 @@ class AggregateTest(unittest.TestCase):
                 self.assertEqual([p['name'] for p in new['proxies'][-2:]], dedicated)
                 groups = {g['name']: g for g in new['proxy-groups']}
                 self.assertEqual(groups[aggregate.TRADING]['proxies'],
-                                 [aggregate.TRADING_AUTO, aggregate.TRADING_MANUAL])
+                                 [aggregate.TRADING_AUTO, aggregate.MANUAL])
                 self.assertEqual(groups[aggregate.TRADING_AUTO]['type'], 'fallback')
+                self.assertIs(groups[aggregate.TRADING_AUTO]['hidden'], True)
                 self.assertEqual(groups[aggregate.TRADING_AUTO]['proxies'], dedicated)
                 names = [p['name'] for p in new['proxies']]
-                self.assertEqual(groups[aggregate.TRADING_MANUAL]['proxies'],
-                                 dedicated + [n for n in names if n not in dedicated])
+                self.assertEqual(groups[aggregate.MANUAL]['proxies'], names)
                 expected_groups = old[target]['proxy-groups']
                 manual = next(g for g in expected_groups if g['name'] == aggregate.MANUAL)
                 manual['proxies'].extend(dedicated)
@@ -182,8 +182,9 @@ class AggregateTest(unittest.TestCase):
             self.assertEqual(groups[aggregate.TRADING_AUTO]['proxies'], ['tradesrv/Reality', 'tradesrv/HY2'])
             self.assertEqual(groups[aggregate.SOCIAL_AUTO]['type'], 'url-test')
             self.assertEqual(groups[aggregate.SOCIAL_AUTO]['proxies'], ['socialsrv/HY2', 'socialsrv/Reality'])
-            for name in (aggregate.MANUAL, aggregate.TRADING_MANUAL, aggregate.SOCIAL_MANUAL):
-                self.assertIn('tradesrv/AnyTLS', groups[name]['proxies'])
+            self.assertIn('tradesrv/AnyTLS', groups[aggregate.MANUAL]['proxies'])
+            for name in (aggregate.TRADING, aggregate.SOCIAL):
+                self.assertEqual(groups[name]['proxies'][1], aggregate.MANUAL)
             latency_tested = {g['name'] for g in groups.values() if g['type'] == 'url-test'}
             self.assertEqual(latency_tested, {aggregate.AUTO, aggregate.SOCIAL_AUTO})
             self.assertFalse(any(n.startswith(('tradesrv/', 'socialsrv/')) for n in groups[aggregate.AUTO]['proxies']))
@@ -223,14 +224,14 @@ class AggregateTest(unittest.TestCase):
             with self.subTest(client=target):
                 path = self.output(target=target)
                 new = yaml.safe_load(path.read_text())
-                own = {aggregate.SOCIAL, aggregate.SOCIAL_AUTO, aggregate.SOCIAL_MANUAL}
+                own = {aggregate.SOCIAL, aggregate.SOCIAL_AUTO}
                 groups = {g['name']: g for g in new['proxy-groups']}
-                self.assertEqual(groups[aggregate.SOCIAL]['proxies'], [aggregate.SOCIAL_AUTO, aggregate.SOCIAL_MANUAL])
+                self.assertEqual(groups[aggregate.SOCIAL]['proxies'], [aggregate.SOCIAL_AUTO, aggregate.MANUAL])
                 self.assertEqual(groups[aggregate.SOCIAL_AUTO]['type'], 'url-test')
                 self.assertEqual(groups[aggregate.SOCIAL_AUTO]['proxies'], ['socialsrv/HY2', 'socialsrv/Reality'])
                 # The social server leaves the shared latency and Google AI pools; no other group changes.
-                shared = {aggregate.AUTO, aggregate.MANUAL, aggregate.TRADING_MANUAL}
-                self.assertIn('socialsrv/Reality', groups[aggregate.TRADING_MANUAL]['proxies'])
+                shared = {aggregate.AUTO, aggregate.MANUAL}
+                self.assertIn('socialsrv/Reality', groups[aggregate.MANUAL]['proxies'])
                 before = {g['name']: g for g in old[target]['proxy-groups']}
                 without_social = [g | {'proxies': [n for n in g['proxies'] if not n.startswith('socialsrv/')]}
                                   for g in old[target]['proxy-groups'] if g['name'] not in shared]
