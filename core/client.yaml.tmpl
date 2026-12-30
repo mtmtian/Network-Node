@@ -1,4 +1,4 @@
-# Network-Node config — device: {DEVICE}
+# Network-Node {CONFIG_LABEL}
 # Profile: {PROFILE_OWNER}
 # Client: {TARGET_LABEL}; AI strict: {STRICT_LABEL}; template: {TEMPLATE_REVISION}
 # Server: {SERVER_LABEL}
@@ -90,18 +90,16 @@ dns:
 
 proxies:
 {REALITY_PROXY}{HY2_PROXY}{ANYTLS_PROXY}
-{WARP_PROXY}
-{CDN_PROXY}
 proxy-groups:
   - name: "🚀 代理策略"
     type: select
     proxies:
       - "🛟 自动故障切换"
       - "⚡ 自动测速"
-      - "🔧 手动选择"{CDN_REF}
+      - "🔧 手动选择"
       - DIRECT
 
-  # AI 与 STUN 只使用共享 Xray IPv4 出口；Reality 失败时可经 CDN 进入同一 Xray。
+  # AI 与 STUN 只使用共享 Xray IPv4 出口。
   - name: "🤖 AI 隐私出口"
     type: fallback
     lazy: false

@@ -4,20 +4,20 @@
 
 选择专线的原因是服务地区判定：据使用者反馈，Google AI 曾把经 `cstone` 的请求判为中国大陆。因此普通 AI 组可继续使用 `cstone`，Google AI 网页和实际生成接口则使用经功能验证的同一条出口；agy 可按进程单独指定。这个观察不代表 Google 会把该节点的所有请求永久判为同一地区。
 
-2026-11-16 本机同账号对照：`gcloud/Reality` 和 `lax/Reality` 均完成 Gemini 网页生成，也都进入了 AI Studio 新对话编辑器；Mihomo 连接记录确认主后端 `alkalimakersuite-pa.clients6.google.com` 随入口切换。随后验证：浏览器/gcloud 新 OAuth、Gemini 和 Studio 新对话生成在 `gcloud/Reality` 上通过；agy 使用已登录账号经 `lax/Reality` 完成模型生成。lax 上只验收到 Studio 编辑器，不能据此推断其他账号或未来的地区资格。`gcloud/CDN` 同日有间歇超时，不能用其结果概括同一服务器的 Reality 路径。
+2026-11-16 本机同账号对照（历史记录，当时的 `gcloud` 由已移除的 GCP 托管入口部署）：`gcloud/Reality` 和 `lax/Reality` 均完成 Gemini 网页生成，也都进入了 AI Studio 新对话编辑器；Mihomo 连接记录确认主后端 `alkalimakersuite-pa.clients6.google.com` 随入口切换。随后验证：浏览器/gcloud 新 OAuth、Gemini 和 Studio 新对话生成在 `gcloud/Reality` 上通过；agy 使用已登录账号经 `lax/Reality` 完成模型生成。lax 上只验收到 Studio 编辑器，不能据此推断其他账号或未来的地区资格。
 
 ## 使用方式
 
-将以下选项添加到现有共享汇总计划，不替换 sources、snapshot、sensitive 或身份字段：
+将以下选项添加到现有共享汇总计划，不替换 sources、sensitive 或身份字段。示例中的 `lax` 和 `backup` 须换成计划 `sources` 里已有的服务器别名：
 
 ```json
 {
   "mihomo_main_policy": "balanced",
-  "mihomo_google_ai_exits": {"agy": "lax/Reality", "default": "gcloud/Reality"}
+  "mihomo_google_ai_exits": {"agy": "lax/Reality", "default": "backup/Reality"}
 }
 ```
 
-`agy` 只用于下面三种 agy 进程的 Google API 请求；浏览器授权页、桌面 GUI 与 Google AI 网页走 `default`。两项都必须明确指定现有的 `server/Reality` 或 `server/CDN`，快照中的节点还须通过 VLESS/UDP 校验。这个选择不扩充共享敏感组。
+`agy` 只用于下面三种 agy 进程的 Google API 请求；浏览器授权页、桌面 GUI 与 Google AI 网页走 `default`。两项都必须明确指定现有的 `server/Reality`。这个选择不扩充共享敏感组。
 
 旧计划仍可使用 `mihomo_agy_proxy` 指定敏感组中的单一节点；两种设置互斥。匹配范围：
 
@@ -32,11 +32,11 @@
 
 两种 Mihomo 专线设置均可与主配置的 `daily` 或 `balanced` 策略同时使用，不能用于 `strict`。daily 未设置专线时仍按 AI 组处理这些 Google AI 请求。
 
-Stash 主配置可通过 `"stash_google_ai_proxy": "gcloud/Reality"` 显式指定同一网页出口，包括上述网页版服务、Studio 的精确 RPC 主机和共享 Google 登录主机。所选节点须存在于 Stash 主配置。未配置时继续使用 AI 组。Stash 使用域名规则，Mac 和 iOS 共用主配置。派生单服务器文件继续使用各自 VPS，并包含 Flow、Notebook、Stitch 和 Flow Music 的共享域名清单。
+Stash 主配置可通过 `"stash_google_ai_proxy": "backup/Reality"` 显式指定同一网页出口，包括上述网页版服务、Studio 的精确 RPC 主机和共享 Google 登录主机。所选节点须存在于 Stash 主配置。未配置时继续使用 AI 组。Stash 使用域名规则，Mac 和 iOS 共用主配置。派生单服务器文件继续使用各自 VPS，并包含 Flow、Notebook、Stitch 和 Flow Music 的共享域名清单。
 
 ### 在客户端手动切换 Google AI 线路
 
-在已有网页出口设置的汇总计划中加入 `"google_ai_select": true`，重新生成并发布主配置。`✨ Google AI` 组出现在已配置网页出口的客户端主配置中。组里第一项是该客户端的默认节点，其余选项来自主配置已有的 Reality/CDN 节点。示例计划在 Mihomo 和 Stash 都把 `cstone/Reality` 排在第一项。Clash Verge 和 Stash 各自保存手动选择。
+在已有网页出口设置的汇总计划中加入 `"google_ai_select": true`，重新生成并发布主配置。`✨ Google AI` 组出现在已配置网页出口的客户端主配置中。组里第一项是该客户端的默认节点，其余选项来自主配置已有的 Reality 节点。示例计划在 Mihomo 和 Stash 都把 `cstone/Reality` 排在第一项。Clash Verge 和 Stash 各自保存手动选择。
 
 启用后，Google 登录、Gemini、AI Studio、Flow、Notebook、Stitch 和 Flow Music 的专线规则都跟随这个组。Mihomo 的 Antigravity 桌面语言服务和 `agy` 进程也跟随组选择。移除该选项并重新生成可恢复已有的 `agy` / `default` 分流。普通海外流量仍由自己的组控制。
 

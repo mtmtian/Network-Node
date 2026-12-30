@@ -4,39 +4,35 @@ The repository keeps protocol behaviour and client routing rules in one shared c
 
 ## Entry points
 
-- `deploy-gcp.sh` loads the Google Cloud adapter.
-- `deploy-vps.sh` is the active CStoneCloud/generic Debian/Ubuntu path and requires an explicit profile.
-- `deploy.sh` is a compatibility alias for the GCP entry point.
-
-Deployment entry points hand control to `core/deploy.sh`. `node.py` handles local status, validation, rendering and drift checks without connecting to a server.
+- `deploy-vps.sh` configures an existing CStoneCloud/generic Debian/Ubuntu VPS and requires an explicit profile. It hands control to `core/deploy.sh`.
+- `node.py` handles local status, validation, rendering and drift checks without connecting to a server.
+- `aggregate.py` renders several profiles into shared client files; `subscription.py` publishes the Mihomo output through the private Worker.
 
 ## Provider seam
 
-Each provider adapter implements the same shell interface:
+`providers/vps.sh` is the only adapter. `core/deploy.sh` calls it through this shell interface:
 
 - `provider_init`: parse provider-specific arguments.
 - `provider_preflight`: validate local tools and authentication.
-- `provider_readiness` (optional): validate remote OS, architecture, privilege and systemd without changing the target.
+- `provider_readiness` (optional): validate remote OS, architecture, privilege and systemd, and stop on known retired-service markers, without changing the target.
 - `provider_configure`: create or load provider configuration.
 - `provider_provision`: obtain and secure a reachable host.
 - `provider_install`: copy and execute the shared server installer.
 - `provider_print_summary`: print provider-specific handoff details.
 
-The shared pipeline owns key generation, optional Cloudflare setup, server-environment construction, Reality public-key recovery, and Clash/Mihomo configuration generation.
+The shared pipeline owns key generation, server-environment construction, Reality public-key recovery, and Stash/Mihomo configuration generation.
 
 ## Data flow
 
 ```text
-entry point -> provider adapter preflight/config
-            -> shared secrets -> optional Cloudflare API setup
+entry point -> local settings check
+            -> provider preflight/readiness/config
+            -> shared secrets
             -> provider host setup -> shared server install
             -> shared client config generation
 ```
 
-Cloudflare setup runs before host changes when `CDN_ENABLE=true`. This makes missing
-API tokens, permissions, or DNS access fail locally before the VPS firewall or services
-are changed. The host installer receives only the generated connector token; the API
-token used to manage Cloudflare remains local.
+Settings for removed features (`CDN_ENABLE`, `CDN_ONLY`, `WARP_ENABLE`, `GCP_ACCOUNT`) fail the local check before any remote write. See [Check retired services before deploying](vps-migration.md#check-retired-services-before-deploying).
 
 Provider state is isolated below `profiles/`:
 
@@ -52,12 +48,12 @@ profiles/
     └── ssh/                    # optional local-only key storage
 
 clash-configs/
-├── cstone-{mac,iphone}.yaml
-└── cstone-next-{mac,iphone}.yaml
+├── stash/{cstone,cstone-next}.yaml
+└── mihomo/{cstone,cstone-next}.yaml
 ```
 
-The entire `profiles/` tree is gitignored. This keeps host lifecycle state and credentials separate while both providers continue to consume the same protocol installer and routing-rule template.
+The entire `profiles/` tree is gitignored. This keeps host state and credentials separate while every profile uses the same protocol installer and routing-rule template.
 
-Each profile owns its state and optional host credentials. Generated client YAML is centralized in `clash-configs/` and an exact ownership manifest prevents overlapping prefixes from deleting another profile's files. Unknown legacy files and manually edited stale files are retained. The VPS entry point rejects missing or unsafe profile names to prevent accidental cross-provider writes.
+Each profile owns its state and optional host credentials. Generated client YAML is centralized in `clash-configs/` and an exact ownership manifest prevents overlapping prefixes from deleting another profile's files. Unknown legacy files and manually edited stale files are retained. The VPS entry point rejects missing or unsafe profile names to prevent accidental cross-profile writes.
 
-The client pipeline is `settings.py` (literal configuration and validation) → `gen-clash.py` (device nodes) → `client.yaml.tmpl` and `client_policy.py` (shared rules, explicit Stash/Mihomo fields, strict/daily routing) → `client_output.py` (locked output ownership and atomic file replacement). Daily routing is the default: known AI dependencies take priority, ordinary domestic traffic goes direct, and domestic DNS follows the domestic group. Strict mode is opt-in and has two groups and two remote rule sets, routing all public application traffic through the shared Xray IPv4 exit.
+The client pipeline is `settings.py` (literal configuration and validation) → `gen-clash.py` (nodes for one shared identity) → `client.yaml.tmpl` and `client_policy.py` (shared rules, explicit Stash/Mihomo fields, strict/daily routing) → `client_output.py` (locked output ownership and atomic file replacement). Daily routing is the default: known AI dependencies take priority, ordinary domestic traffic goes direct, and domestic DNS follows the domestic group. Strict mode is opt-in and has two groups and two remote rule sets, routing all public application traffic through the shared Xray IPv4 exit.

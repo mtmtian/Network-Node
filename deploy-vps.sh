@@ -114,4 +114,11 @@ if [ "$VPS_CHECK_ONLY" = "true" ]; then
   exit 0
 fi
 
+# Reject unusable local configuration before --install-key or any other remote write.
+if [ -f "$CONF_FILE" ]; then
+  python3 "$PROJECT_DIR/core/settings.py" validate "$STATE_DIR"
+elif [ -n "${VPS_CONFIG_FROM_PROFILE:-}" ]; then
+  python3 "$PROJECT_DIR/core/settings.py" validate-source "$PROJECT_DIR/profiles/$VPS_CONFIG_FROM_PROFILE"
+fi
+
 run_deploy

@@ -15,7 +15,6 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'core'))
 import client_aggregate as aggregate
 import ordinary_policy
-from client_snapshot import import_snapshot
 
 try:
     import yaml
@@ -59,24 +58,20 @@ class AggregateTest(unittest.TestCase):
             'sources': [{'profile': 'primary', 'name': 'cstone'},
                         {'profile': 'backup', 'name': 'gcloud'},
                         {'profile': 'fast', 'name': 'lax'}],
-            'sensitive': ['cstone/Reality', 'gcloud/CDN'],
-            'devices': ['mac', 'iphone'], 'client': 'stash',
+            'sensitive': ['cstone/Reality', 'gcloud/Reality'],
+            'credential_identity': 'mac',
         }
         for index, name in enumerate(('primary', 'backup', 'fast')):
             path = self.root / 'profiles' / name
             path.mkdir(parents=True)
             (path / 'deploy.conf').write_text(
-                'DEVICES=mac iphone\nREALITY_PORT=443\nAI_STRICT_MODE=true\n'
-                'CDN_ENABLE=' + ('true' if name == 'backup' else 'false') + '\n'
-                'CDN_HOSTNAME=cdn.example.com\nCDN_WS_PATH=ws-test\n')
+                'DEVICES=mac iphone\nREALITY_PORT=443\nAI_STRICT_MODE=true\n')
             (path / '.secrets.env').write_text(
                 server_identity(index) +
                 'REALITY_SHORTID=0123456789abcdef\nHY2_PORT=31000\nANYTLS_PORT=21000\n'
                 'ANYTLS_PASS=test-anytls-' + name + '\n'
                 'REALITY_UUID_mac=00000000-0000-4000-8000-000000000001\nHY2_PASS_mac=mac-only\n'
-                'REALITY_UUID_iphone=00000000-0000-4000-8000-000000000002\nHY2_PASS_iphone=phone-only\n'
-                'CDN_UUID_mac=00000000-0000-4000-8000-000000000003\n'
-                'CDN_UUID_iphone=00000000-0000-4000-8000-000000000004\n')
+                'REALITY_UUID_iphone=00000000-0000-4000-8000-000000000002\nHY2_PASS_iphone=phone-only\n')
         state = self.root / 'profiles' / 'routing'
         state.mkdir()
         self.plan_path = state / 'aggregate.json'
@@ -89,8 +84,8 @@ class AggregateTest(unittest.TestCase):
         self.current_target = kwargs.get('target') or 'stash'
         return aggregate.generate(self.root, 'routing', **kwargs)
 
-    def output(self, device='mac', target=None):
-        name = 'routing.yaml' if 'credential_identity' in self.plan else f'routing-{device}.yaml'
+    def output(self, target=None):
+        name = 'routing.yaml'
         return self.root / 'clash-configs' / (target or getattr(self, 'current_target', 'stash')) / name
 
     def pin_hy2(self, *profiles):
@@ -109,15 +104,8 @@ class AggregateTest(unittest.TestCase):
         if pin:
             self.pin_hy2(profile)
 
-    def shared_plan(self):
-        self.plan.pop('devices')
-        self.plan.pop('client')
-        self.plan['credential_identity'] = 'mac'
-        self.save_plan()
-
     @unittest.skipIf(yaml is None, 'PyYAML required')
     def test_trading_node_can_be_selected_manually_without_entering_auto_or_ai_groups(self):
-        self.shared_plan()
         self.plan.update(standalone=True, mihomo_main_policy='daily',
                          mihomo_google_ai_exits={'agy': 'cstone/Reality', 'default': 'cstone/Reality'},
                          stash_google_ai_proxy='cstone/Reality', google_ai_select=True)
@@ -169,7 +157,6 @@ class AggregateTest(unittest.TestCase):
 
     @unittest.skipIf(yaml is None, 'PyYAML required')
     def test_unverified_anytls_stays_manual_and_only_the_social_pool_is_latency_tested(self):
-        self.shared_plan()
         self.add_source('trade', 'tradesrv', pin=True)
         self.add_source('social', 'socialsrv', pin=True)
         self.plan.update(trading_proxy='tradesrv/Reality', social_services=['telegram'],
@@ -190,8 +177,7 @@ class AggregateTest(unittest.TestCase):
             self.assertFalse(any(n.startswith(('tradesrv/', 'socialsrv/')) for n in groups[aggregate.AUTO]['proxies']))
 
     def test_invalid_trading_outlet_does_not_render(self):
-        self.shared_plan()
-        for proxy, error in (('cstone/Reality', '独立'), ('lax/CDN', '必须指定 Reality'),
+        for proxy, error in (('cstone/Reality', '独立'), ('lax/AnyTLS', '必须指定 Reality'),
                              ('lax/Reality,DIRECT', '服务器别名')):
             with self.subTest(proxy=proxy):
                 self.plan['trading_proxy'] = proxy
@@ -202,7 +188,6 @@ class AggregateTest(unittest.TestCase):
 
     @unittest.skipIf(yaml is None, 'PyYAML required')
     def test_social_services_use_their_own_server_without_changing_ai_or_overseas(self):
-        self.shared_plan()
         self.add_source('trade', 'tradesrv', pin=True)
         self.add_source('social', 'socialsrv', pin=True)
         self.plan.update(trading_proxy='tradesrv/Reality', standalone=True, mihomo_main_policy='daily',
@@ -253,7 +238,6 @@ class AggregateTest(unittest.TestCase):
                 self.assertNotIn(aggregate.SOCIAL, {g['name'] for g in standalone['proxy-groups']})
 
     def test_social_services_require_known_names_and_trading_proxy(self):
-        self.shared_plan()
         self.plan['social_services'] = ['youtube']
         self.save_plan()
         with self.assertRaisesRegex(ValueError, '需要指定 trading_proxy'):
@@ -268,7 +252,6 @@ class AggregateTest(unittest.TestCase):
 
     @unittest.skipIf(yaml is None, 'PyYAML required')
     def test_x_opt_in_changes_only_its_app_destinations_and_grok_stays_with_ai(self):
-        self.shared_plan()
         self.add_source('trade', 'tradesrv', pin=True)
         self.add_source('social', 'socialsrv', pin=True)
         self.plan.update(trading_proxy='tradesrv/Reality', mihomo_main_policy='daily', social_services=['youtube'],
@@ -298,7 +281,6 @@ class AggregateTest(unittest.TestCase):
 
     def test_shared_plan_defaults_to_two_clients_without_device_labels(self):
         # Given one existing identity, both clients share nodes but not their schema/files.
-        self.shared_plan()
         legacy = self.root / 'clash-configs/routing-mac.yaml'
         legacy.parent.mkdir()
         legacy.write_text('existing distribution copy')
@@ -320,7 +302,6 @@ class AggregateTest(unittest.TestCase):
     def test_standalone_files_cover_main_nodes_and_share_routing(self):
         # Given a shared main plan, every server must have an independently usable
         # client file with exactly its main-config credentials and all transports.
-        self.shared_plan()
         self.plan['standalone'] = True
         self.save_plan()
         self.assertEqual(self.generate(), 0)
@@ -336,7 +317,7 @@ class AggregateTest(unittest.TestCase):
                 self.assertEqual(child['dns'], main['dns'])
                 groups = {g['name']: g for g in child['proxy-groups']}
                 self.assertEqual(groups[aggregate.SENSITIVE]['proxies'],
-                                 [alias + ('/CDN' if alias == 'gcloud' else '/Reality')])
+                                 [alias + '/Reality'])
                 allowed = {n['name'] for n in child['proxies']} | set(groups) | {'DIRECT', 'REJECT'}
                 for group in groups.values():
                     self.assertTrue(group['proxies'])
@@ -346,14 +327,19 @@ class AggregateTest(unittest.TestCase):
         child.write_text(child.read_text() + '# drift')
         self.assertEqual(self.generate(check=True), 1)
 
-    def test_standalone_requires_shared_identity(self):
-        self.plan['standalone'] = True
-        self.save_plan()
-        with self.assertRaisesRegex(ValueError, '共享'):
-            self.generate()
+    def test_retired_plans_cannot_replace_shared_files(self):
+        self.generate()
+        old = self.output().read_bytes()
+        for plan in ({'snapshot': 'nodes.json', 'sensitive': ['cstone/Reality']}, self.plan | {'devices': ['mac']},
+                     self.plan | {'client': 'stash'}, self.plan | {'sensitive': ['gcloud/CDN']},
+                     self.plan | {'standalone': True, 'credential_identity': None}):
+            with self.subTest(plan=plan):
+                self.plan_path.write_text(json.dumps(plan))
+                with self.assertRaises(ValueError):
+                    self.generate()
+                self.assertEqual(old, self.output().read_bytes())
 
     def test_one_target_does_not_replace_other_client(self):
-        self.shared_plan()
         self.generate()
         other = self.output(target='stash')
         other.write_text(other.read_text() + '# local edit\n')
@@ -362,7 +348,6 @@ class AggregateTest(unittest.TestCase):
         self.assertEqual(other.read_bytes(), original)
 
     def test_second_client_failure_preserves_both_outputs(self):
-        self.shared_plan()
         self.generate()
         originals = {t: self.output(target=t).read_bytes() for t in ('stash', 'mihomo')}
         original_collect = aggregate.collect_nodes
@@ -377,7 +362,6 @@ class AggregateTest(unittest.TestCase):
             self.assertEqual(self.output(target=target).read_bytes(), text)
 
     def test_shared_identity_must_exist_on_sensitive_sources(self):
-        self.shared_plan()
         self.plan['credential_identity'] = 'missing'
         self.save_plan()
         with self.assertRaisesRegex(ValueError, 'missing 缺少指定'):
@@ -385,7 +369,6 @@ class AggregateTest(unittest.TestCase):
         self.assertFalse(self.output().exists())
 
     def test_publish_stash_only_and_refuse_stale_or_unowned_destination(self):
-        self.shared_plan()
         self.generate()
         destination = self.root / 'icloud'
         destination.mkdir()
@@ -409,7 +392,6 @@ class AggregateTest(unittest.TestCase):
         self.assertEqual(published.read_text(), 'someone else')
 
     def test_publish_refuses_symlink_destination(self):
-        self.shared_plan()
         self.generate()
         destination = self.root / 'icloud'
         destination.mkdir()
@@ -421,7 +403,6 @@ class AggregateTest(unittest.TestCase):
         self.assertEqual(victim.read_text(), 'do not replace')
 
     def test_publication_uses_verified_bytes_not_a_second_read(self):
-        self.shared_plan()
         self.generate()
         source = self.output(target='stash')
         verified = source.read_bytes()
@@ -437,44 +418,9 @@ class AggregateTest(unittest.TestCase):
         self.assertEqual((destination / 'routing.yaml').read_bytes(), verified)
 
     @unittest.skipUnless(yaml, 'PyYAML required')
-    def test_imported_snapshot_preserves_node_identity_and_uses_new_rules(self):
-        self.generate(target='stash')
-        source = self.output()
-        original = yaml.safe_load(source.read_text())
-        self.assertEqual(import_snapshot(self.root, 'imported', source), 0)
-        self.assertEqual(aggregate.generate(self.root, 'imported'), 0)
-        for target in ('stash', 'mihomo'):
-            data = yaml.safe_load((self.root / 'clash-configs' / target / 'imported.yaml').read_text())
-            self.assertEqual([n['name'] for n in data['proxies']], [n['name'] for n in original['proxies']])
-            for before, after in zip(original['proxies'], data['proxies']):
-                for key in ('server', 'port', 'uuid', 'reality-opts', 'ws-opts'):
-                    self.assertEqual(after.get(key), before.get(key))
-                if before['type'] == 'hysteria2':
-                    self.assertEqual(after['auth' if target == 'stash' else 'password'], before['auth'])
-                elif before['type'] == 'anytls':
-                    self.assertEqual(after['password'], before['password'])
-            self.assertEqual(data['rules'][-1], f'MATCH,{aggregate.SENSITIVE}')
-        self.assertEqual((self.root / 'profiles/imported/nodes.json').stat().st_mode & 0o777, 0o600)
-        with self.assertRaisesRegex(ValueError, '已存在'):
-            import_snapshot(self.root, 'imported', source)
-
-    @unittest.skipUnless(yaml, 'PyYAML required')
-    def test_snapshot_rejects_udp_unsupported_sensitive_exit_without_exposing_credentials(self):
-        self.generate(target='stash')
-        data = yaml.safe_load(self.output().read_text())
-        data['proxies'][0]['udp'] = False
-        source = self.root / 'unsupported.yaml'
-        source.write_text(yaml.safe_dump(data))
-        with self.assertRaisesRegex(ValueError, '不符合导入契约') as error:
-            import_snapshot(self.root, 'imported', source)
-        self.assertNotIn('mac-only', str(error.exception))
-        self.assertFalse((self.root / 'profiles/imported').exists())
-
-    @unittest.skipUnless(yaml, 'PyYAML required')
     def test_only_explicit_ordinary_services_can_use_auto(self):
         # Given overlapping service categories, sensitive/CN rules win and
         # unknown services must never inherit a broad overseas AUTO default.
-        self.shared_plan()
         self.generate()
         for target in ('stash', 'mihomo'):
             data = yaml.safe_load(self.output(target=target).read_text())
@@ -506,7 +452,6 @@ class AggregateTest(unittest.TestCase):
             self.assertIn(f'IP-CIDR,9.9.9.9/32,{aggregate.SENSITIVE},no-resolve', rules)
 
     def test_unsafe_ordinary_catalog_fails_before_replacing_outputs(self):
-        self.shared_plan()
         self.generate()
         originals = {t: self.output(target=t).read_bytes() for t in ('stash', 'mihomo')}
         catalog = self.root / 'ordinary.json'
@@ -524,7 +469,6 @@ class AggregateTest(unittest.TestCase):
         # Given reviewed public service lists, media/games/news/learning/downloads
         # may use AUTO, including the user's Threads exception. AI, Meta business
         # and advertising/commerce must beat CN and AUTO.
-        self.shared_plan()
         self.generate()
         for target in ('stash', 'mihomo'):
             rules = yaml.safe_load(self.output(target=target).read_text())['rules']
@@ -559,7 +503,6 @@ class AggregateTest(unittest.TestCase):
     def test_mutable_or_broad_ordinary_rulesets_cannot_replace_outputs(self):
         # An unreviewed moving branch or all-overseas category must not silently
         # expand AUTO's scope; existing generated files survive validation failure.
-        self.shared_plan()
         self.generate()
         before = {t: self.output(target=t).read_bytes() for t in ('stash', 'mihomo')}
         path = self.root / 'rulesets.json'
@@ -631,7 +574,6 @@ class AggregateTest(unittest.TestCase):
     @unittest.skipUnless(yaml, 'PyYAML required')
     def test_ai_product_anchors_precede_dynamic_and_cn_rules_on_both_clients(self):
         # These critical products must not depend on a downloaded AI provider.
-        self.shared_plan()
         self.generate()
         for target in ('stash', 'mihomo'):
             data = yaml.safe_load(self.output(target=target).read_text())
@@ -648,7 +590,7 @@ class AggregateTest(unittest.TestCase):
                                      ['https://1.1.1.1/dns-query', 'https://1.0.0.1/dns-query'])
 
     @unittest.skipUnless(yaml, 'PyYAML required')
-    def test_antigravity_bundle_routes_are_mac_only_and_client_specific(self):
+    def test_antigravity_bundle_routes_are_client_specific(self):
         paths = ('/Applications/Antigravity.app/Contents/MacOS/Antigravity',
                  '/Applications/Antigravity.app/Contents/Resources/bin/language_server',
                  '/Applications/Antigravity IDE.app/Contents/Frameworks/Helper.app/Contents/MacOS/Helper')
@@ -671,8 +613,6 @@ class AggregateTest(unittest.TestCase):
                 self.assertLess(rules.index('IP-CIDR,192.168.0.0/16,DIRECT,no-resolve'), rules.index(rule))
                 self.assertLess(rules.index(rule), rules.index(f'RULE-SET,ads-lite,{aggregate.ADS}'))
                 self.assertLess(rules.index(rule), rules.index(f'RULE-SET,cn,{aggregate.CN}'))
-            iphone = yaml.safe_load(self.output('iphone').read_text())
-            self.assertFalse(any(r.startswith('PROCESS-') for r in iphone['rules']))
             if target == 'stash':
                 for address in data['dns']['default-nameserver']:
                     ipaddress.ip_address(address)
@@ -683,9 +623,12 @@ class AggregateTest(unittest.TestCase):
         text = self.output().read_text()
         self.assertIn('mac-only', text)
         self.assertNotIn('phone-only', text)
-        self.assertIn('gcloud/CDN', text)
-        self.assertNotIn('phone-only', text)
-        self.assertIn('phone-only', self.output('iphone').read_text())
+        self.assertIn('gcloud/Reality', text)
+        self.plan['credential_identity'] = 'iphone'
+        self.save_plan()
+        self.generate()
+        self.assertIn('phone-only', self.output().read_text())
+        self.assertNotIn('mac-only', self.output().read_text())
         self.assertEqual(self.output().stat().st_mode & 0o777, 0o600)
         self.assertEqual(self.output().parent.stat().st_mode & 0o777, 0o700)
         self.assertEqual(self.generate(check=True), 0)
@@ -699,15 +642,6 @@ class AggregateTest(unittest.TestCase):
         self.assertIn('203.0.113.62', self.output().read_text())
         self.assertEqual(unrelated.read_text(), 'manual distribution copy')
 
-    def test_missing_sensitive_cdn_fails_without_replacing_existing_files(self):
-        self.generate()
-        original = self.output().read_bytes()
-        path = self.root / 'profiles/backup/deploy.conf'
-        path.write_text(path.read_text().replace('CDN_ENABLE=true', 'CDN_ENABLE=false'))
-        with self.assertRaisesRegex(ValueError, '缺少指定的敏感'):
-            self.generate()
-        self.assertEqual(self.output().read_bytes(), original)
-
     def test_disabled_source_is_removed_but_sensitive_source_cannot_disappear(self):
         # A second ordinary server keeps the latency pool non-empty once the first is disabled.
         self.add_source('extra', 'extrasrv')
@@ -715,14 +649,18 @@ class AggregateTest(unittest.TestCase):
         path = self.root / 'profiles/fast/deploy.conf'
         path.write_text(path.read_text() + 'CLIENT_CONFIG_ENABLE=false\n')
         self.generate()
+        original = self.output().read_bytes()
         self.assertNotIn('lax/', self.output().read_text())
         self.assertIn('extrasrv/Reality', self.output().read_text())
         backup = self.root / 'profiles/backup/deploy.conf'
         backup.write_text(backup.read_text() + 'CLIENT_CONFIG_ENABLE=false\n')
         with self.assertRaisesRegex(ValueError, '缺少指定的敏感'):
             self.generate()
+        self.assertEqual(original, self.output().read_bytes())
 
     def test_missing_device_on_sensitive_source_fails(self):
+        self.plan['credential_identity'] = 'iphone'
+        self.save_plan()
         path = self.root / 'profiles/backup/deploy.conf'
         path.write_text(path.read_text().replace('DEVICES=mac iphone', 'DEVICES=mac'))
         with self.assertRaisesRegex(ValueError, 'iphone 缺少指定'):
@@ -742,7 +680,7 @@ class AggregateTest(unittest.TestCase):
     def test_bad_plan_and_empty_sensitive_group_rejected(self):
         bad_plans = []
         for field, value in [('sensitive', []), ('sensitive', ['gcloud/HY2']),
-                             ('devices', ['../mac']), ('sources', [])]:
+                             ('credential_identity', '../mac'), ('sources', [])]:
             plan = copy.deepcopy(self.plan)
             plan[field] = value
             bad_plans.append(plan)
@@ -776,9 +714,9 @@ class AggregateTest(unittest.TestCase):
                 data = yaml.safe_load(self.output().read_text())
                 proxies = {p['name']: p for p in data['proxies']}
                 groups = {g['name']: g for g in data['proxy-groups']}
-                self.assertEqual(len(proxies), 10)
+                self.assertEqual(len(proxies), 9)
                 self.assertEqual(len(groups), 8)
-                self.assertEqual(groups[aggregate.SENSITIVE]['proxies'], ['cstone/Reality', 'gcloud/CDN'])
+                self.assertEqual(groups[aggregate.SENSITIVE]['proxies'], ['cstone/Reality', 'gcloud/Reality'])
                 self.assertEqual(groups[aggregate.SENSITIVE]['type'], 'fallback')
                 self.assertFalse(groups[aggregate.SENSITIVE]['lazy'])
                 self.assertEqual(groups[aggregate.AUTO]['type'], 'url-test')

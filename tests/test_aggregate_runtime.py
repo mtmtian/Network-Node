@@ -41,10 +41,9 @@ class AggregateRuntimeTest(unittest.TestCase):
         fixture = fixtures.AggregateTest()
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)
-        fixture.shared_plan()
         fixture.plan['mihomo_main_policy'] = policy
         if policy == 'balanced':
-            fixture.plan['mihomo_agy_proxy'] = 'gcloud/CDN'
+            fixture.plan['mihomo_agy_proxy'] = 'gcloud/Reality'
         elif policy == 'daily':
             fixture.plan['mihomo_google_ai_exits'] = {'agy': 'cstone/Reality', 'default': 'cstone/Reality'}
             fixture.plan['google_ai_select'] = True
@@ -281,7 +280,7 @@ class AggregateRuntimeTest(unittest.TestCase):
                     connection = http.client.HTTPConnection('127.0.0.1', control_port, timeout=5)
                     try:
                         connection.request('PUT', '/proxies/' + quote('✨ Google AI'),
-                                           json.dumps({'name': 'gcloud/CDN'}),
+                                           json.dumps({'name': 'gcloud/Reality'}),
                                            {'Content-Type': 'application/json'})
                         response = connection.getresponse()
                         self.assertEqual(response.status, 204)

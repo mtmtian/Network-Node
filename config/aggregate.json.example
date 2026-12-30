@@ -7,15 +7,10 @@
     {
       "profile": "lax-cmin2-01",
       "name": "lax"
-    },
-    {
-      "profile": "gcloud",
-      "name": "gcloud"
     }
   ],
   "sensitive": [
-    "cstone/Reality",
-    "gcloud/CDN"
+    "cstone/Reality"
   ],
   "credential_identity": "mac",
   "standalone": true,

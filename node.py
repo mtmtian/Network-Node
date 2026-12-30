@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Profile maintenance; cloud address writes require an explicit --apply."""
+"""Local profile maintenance; never contacts or changes a server."""
 import argparse
 import os
 from pathlib import Path
@@ -12,12 +12,10 @@ from settings import NAME, load_settings, validate
 
 
 def main():
-    parser = argparse.ArgumentParser(description="配置管理与入口恢复；不显示凭据，云端写入需 --apply")
-    parser.add_argument("action", choices=("status", "validate", "render", "check", "cdn-check",
-                                           "ip-check", "ip-sync", "ip-rotate", "ip-rollback", "ip-finalize"))
+    parser = argparse.ArgumentParser(description="本地配置管理；不显示凭据，不访问服务器")
+    parser.add_argument("action", choices=("status", "validate", "render", "check"))
     parser.add_argument("--profile", required=True)
     parser.add_argument("--client", choices=("stash", "mihomo", "both"))
-    parser.add_argument("--apply", action="store_true", help="执行换 IP、回滚或释放保留地址；省略时仅显示计划")
     args = parser.parse_args()
     if not NAME.fullmatch(args.profile):
         parser.error("profile 仅支持 1-64 位字母、数字、下划线和连字符")
@@ -25,36 +23,6 @@ def main():
     if not (state / "deploy.conf").is_file():
         parser.error("profile 不存在；请先通过部署入口创建")
     settings = load_settings(state)
-    if args.apply and args.action not in ('ip-rotate', 'ip-rollback', 'ip-finalize'):
-        parser.error('--apply 仅用于 ip-rotate / ip-rollback / ip-finalize')
-    if args.action.startswith('ip-'):
-        if args.profile != 'gcloud':
-            parser.error('当前 GCP 入口恢复仅支持 gcloud profile')
-        if args.client:
-            parser.error('IP 操作默认同步两种客户端，不接受 --client')
-        from profile_lock import profile_lock
-        sys.path.insert(0, str(ROOT / 'providers'))
-        from gcp_ip import Rotation, check, render
-        with profile_lock(state):
-            if args.action in ('ip-check', 'ip-sync'):
-                if args.action == 'ip-sync' and (state / 'ip-rotation.json').exists():
-                    parser.error('存在换 IP 记录；先完成回滚或释放保留地址')
-                check(state, persist=args.action == 'ip-sync')
-                if args.action == 'ip-sync':
-                    render(state)
-                print('云端地址归属与绑定检查通过' + ('；已同步本地 YAML' if args.action == 'ip-sync' else '；本地 IP 一致'))
-            else:
-                operation = Rotation(state)
-                getattr(operation, {'ip-rotate': 'rotate', 'ip-rollback': 'rollback',
-                                    'ip-finalize': 'finalize'}[args.action])(apply=args.apply)
-                if args.action == 'ip-rollback' and args.apply:
-                    print('原地址绑定和本地 YAML 已恢复；请同步设备，未使用的新地址可用 ip-finalize 释放')
-        return
-    if args.action == 'cdn-check':
-        from cdn_probe import check_cdn
-        check_cdn(settings)
-        print('CDN TLS / WebSocket / VLESS / HTTPS 请求全部通过；未通过直连节点回退')
-        return
     if args.client:
         settings["CLIENT_TARGET"] = "stash" if args.client == "both" else args.client
     if args.action == "status":

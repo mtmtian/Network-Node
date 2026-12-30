@@ -92,6 +92,12 @@ case "$(uname -m)" in
   x86_64|aarch64) ;;
   *) echo "只支持 x86_64/aarch64，当前为 $(uname -m)" >&2; exit 44 ;;
 esac
+for marker in /etc/cloudflared/env /etc/systemd/system/network-node-warp-healthcheck.timer; do
+  if [ -e "$marker" ]; then
+    echo "检测到旧隧道或 WARP 服务，请先人工核对和迁移，未改动现有服务" >&2
+    exit 45
+  fi
+done
 printf "%s|%s" "${PRETTY_NAME:-${ID:-unknown}}" "$(uname -m)"'
 
   set +e
@@ -121,18 +127,14 @@ import pathlib, shlex, sys
 sys.path.insert(0, sys.argv[1])
 from settings import load_kv, CONNECTION_KEYS
 path = pathlib.Path(sys.argv[2])
-data = load_kv(path)
-for key in CONNECTION_KEYS:
-    data.pop(key, None)
-data.update(CLIENT_FILE_PREFIX=sys.argv[3], CDN_ENABLE="false", CDN_ONLY="false",
-            CDN_HOSTNAME="", CDN_TUNNEL_NAME=sys.argv[3] + "-cdn", CDN_WS_PATH="")
+data = {key: value for key, value in load_kv(path).items()
+        if key not in CONNECTION_KEYS and not key.startswith(("CDN_", "WARP_", "GCP_"))}
+data["CLIENT_FILE_PREFIX"] = sys.argv[3]
 path.write_text("".join(f"{key}={shlex.quote(value)}\n" for key, value in data.items()))
 PY
-      ok "已复制协议偏好；CDN 已关闭并清空旧身份，新 profile 会生成独立凭据和客户端文件"
+      ok "已复制协议偏好；新 profile 会生成独立凭据和客户端文件"
     else
       cp "$CONFIG_TEMPLATE" "$CONF_FILE"
-      sed -i.bak -e 's|^PROJECT_ID=.*|PROJECT_ID=vps|' "$CONF_FILE"
-      rm -f "$CONF_FILE.bak"
       ok "已创建 profiles/$PROFILE_NAME/deploy.conf；可按需修改端口"
     fi
   fi
@@ -180,17 +182,14 @@ REMOTE_BOOTSTRAP
   setkv STATIC_IP "$VPS_HOST"
   say "配置 VPS 防火墙"
   ssh "${VPS_SSH_OPTS[@]}" "${VPS_ADMIN_USER}@${VPS_HOST}" \
-    "SSH_PORT='$VPS_SSH_PORT' REALITY_PORT='$REALITY_PORT' HY2_PORT='$HY2_PORT' HY2_PORT_RANGE='${HY2_PORT_RANGE:-}' ANYTLS_PORT='$ANYTLS_PORT' WARP_ENABLE='${WARP_ENABLE:-false}' WARP_REALITY_PORT='${WARP_REALITY_PORT:-}' CDN_ONLY='${CDN_ONLY:-false}' bash -s" <<'REMOTE_FIREWALL'
+    "SSH_PORT='$VPS_SSH_PORT' REALITY_PORT='$REALITY_PORT' HY2_PORT='$HY2_PORT' HY2_PORT_RANGE='${HY2_PORT_RANGE:-}' ANYTLS_PORT='$ANYTLS_PORT' bash -s" <<'REMOTE_FIREWALL'
 set -euo pipefail
 HY2_FIREWALL_PORT="${HY2_PORT_RANGE:-${HY2_PORT}}"
 HY2_FIREWALL_PORT="${HY2_FIREWALL_PORT/-/:}"
 expected="$(mktemp)"
 trap 'rm -f "$expected"' EXIT
-printf '%s/tcp\n' "$SSH_PORT" > "$expected"
-if [ "$CDN_ONLY" != "true" ]; then
-  printf '%s/tcp\n%s/udp\n%s/tcp\n' "$REALITY_PORT" "$HY2_FIREWALL_PORT" "$ANYTLS_PORT" >> "$expected"
-  [ "$WARP_ENABLE" != "true" ] || printf '%s/tcp\n' "$WARP_REALITY_PORT" >> "$expected"
-fi
+printf '%s/tcp\n%s/tcp\n%s/udp\n%s/tcp\n' \
+  "$SSH_PORT" "$REALITY_PORT" "$HY2_FIREWALL_PORT" "$ANYTLS_PORT" > "$expected"
 sudo ufw default deny incoming >/dev/null
 sudo ufw default allow outgoing >/dev/null
 # Open the desired SSH port before removing any previously managed rules.
@@ -203,15 +202,6 @@ if sudo test -f "$previous"; then
   while IFS= read -r old_rule; do
     [ -z "$old_rule" ] || sudo ufw delete allow "$old_rule" >/dev/null
   done < <(comm -23 <(sudo cat "$previous" | sort -u) <(sort -u "$expected"))
-fi
-# Adopt the original direct-port rules on the first transition to CDN-only.
-if [ "$CDN_ONLY" = "true" ]; then
-  for port_rule in "$REALITY_PORT/tcp" "$HY2_FIREWALL_PORT/udp" "$ANYTLS_PORT/tcp" "${WARP_REALITY_PORT:-}/tcp"; do
-    [ "$port_rule" != /tcp ] || continue
-    if ! grep -Fx -- "$port_rule" "$expected" >/dev/null; then
-      sudo ufw delete allow "$port_rule" >/dev/null 2>&1 || true
-    fi
-  done
 fi
 sudo ufw --force enable >/dev/null
 sudo install -m 600 "$expected" "$previous.new"

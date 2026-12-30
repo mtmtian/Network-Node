@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "core"))
 from settings import load_kv, load_settings, validate
 from client_output import write_outputs
+from profile_lock import profile_lock
 
 
 class SafetyRegressions(unittest.TestCase):
@@ -100,10 +101,30 @@ class SafetyRegressions(unittest.TestCase):
                             self.assertIn('lazy: false', block)
                     self.assertEqual('benchmark-timeout: 5' in text, client == 'stash')
 
-    def test_cdn_internal_ports_cannot_collide_with_public_services(self):
-        for port in ('8080', '20241'):
-            with self.assertRaisesRegex(ValueError, '重复'):
-                validate({'CDN_ENABLE': 'true', 'ANYTLS_PORT': port})
+    def test_removed_features_are_rejected_before_any_local_write(self):
+        original = self.conf.read_text()
+        before = self.secrets.read_bytes()
+        for key in ('CDN_ENABLE', 'CDN_ONLY', 'WARP_ENABLE'):
+            with self.subTest(key=key):
+                self.conf.write_text(original + key + '=true\n')
+                self.assertIn(key, self.generate(success=False).stderr)
+                result = subprocess.run(['bash', str(ROOT / 'core/secrets.sh')], env=self.env,
+                                        capture_output=True, text=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('已移除', result.stderr)
+                self.assertEqual(self.secrets.read_bytes(), before)
+                self.assertFalse(self.output.exists())
+        validate({'CDN_ENABLE': 'false', 'CDN_ONLY': 'false', 'WARP_ENABLE': 'false'}, deployment=True)
+        # A GCP-managed profile may still render, but must not be deployed by accident.
+        validate({'GCP_ACCOUNT': 'test@example.com'})
+        with self.assertRaisesRegex(ValueError, 'GCP'):
+            validate({'GCP_ACCOUNT': 'test@example.com'}, deployment=True)
+
+    def test_profile_lock_excludes_concurrent_operations(self):
+        with profile_lock(self.state):
+            with self.assertRaisesRegex(ValueError, '正在'):
+                with profile_lock(self.state):
+                    self.fail('lock should reject concurrent operation')
 
     def test_default_routes_domestic_direct_without_weakening_ai_priority(self):
         for client in ("stash", "mihomo"):

@@ -83,7 +83,7 @@ PYTHON="$PWD/.venv/bin/python" \
 .venv/bin/python -m unittest discover -s tests -p 'test_*.py' -q
 # 123 tests / OK；无跳过。含真实内核路由测试及配置解析。
 
-for script in deploy.sh deploy-gcp.sh deploy-vps.sh core/*.sh providers/*.sh; do
+for script in deploy-vps.sh core/*.sh providers/*.sh; do
   bash -n "$script" || exit
 done
 git diff --check
@@ -141,12 +141,12 @@ PR：<https://github.com/mtmtian/Network-Node/pull/24>。功能代码为 `6fe38a
 - 本轮开始时实际盘点的 7 份 Stash 本地/iCloud YAML，SHA-256 全部不变。迁移共享计划不会自动渲染或分发 Stash；未来主动渲染的命名影响已在汇总文档说明。
 - 126 项 Python 测试通过，无跳过；Shell 语法、diff 检查通过。新增验收先在旧生成器确认无法接受 daily 计划，再确认新生成器与独立生产基线相符；非法策略值和旧设备计划边界另有回归。
 
-可复跑的只读云端对比（需要既有钥匙串令牌与 PyYAML，不输出凭据）：
+可复跑的只读云端对比（需要既有钥匙串令牌与 PyYAML，不输出凭据）。当时还对比了 `gcloud`；它移出计划后不再生成本地文件，因此命令中已去掉：
 
 ```sh
 VPS_PROFILE=routing .venv/bin/python aggregate.py check --profile routing --client mihomo
 VPS_PROFILE=routing .venv/bin/python tests/subscription_policy_probe.py \
-  --profile routing --server cstone --server lax --server gcloud
+  --profile routing --server cstone --server lax
 ```
 
 用户确认更新订阅后，下载缓存已变为 403 条，完整配置对象与本地生成源相等。更新时旧增强叠加为 413 条/20 条 Lightpanda 规则；核对缓存已含 10 条保护后，清空本次加入的 prepend，append/delete 及其他字段不变。用户再次确认「重新激活订阅」后，Clash 自动生成文件与运行内核均恢复为 **403 条规则 / 10 条置顶保护**；未手工改写其生成文件。本地增强 prepend 为空，保护已由订阅接管。

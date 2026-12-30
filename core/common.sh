@@ -1,7 +1,7 @@
 # shared helpers — source this file. POSIX-bash 3.2 compatible (macOS default).
 
 PROJECT_DIR="${PROJECT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
-PROFILE_NAME="${PROFILE_NAME:-gcloud}"
+: "${PROFILE_NAME:?缺少 PROFILE_NAME；请通过 ./deploy-vps.sh --profile <name> 运行}"
 STATE_DIR="${NETWORK_NODE_STATE_DIR:-$PROJECT_DIR/profiles/$PROFILE_NAME}"
 CLIENTS_DIR="${NETWORK_NODE_CLIENTS_DIR:-$PROJECT_DIR/clash-configs}"
 SSH_DIR="$STATE_DIR/ssh"

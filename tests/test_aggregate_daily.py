@@ -14,7 +14,6 @@ class AggregateDailyTest(unittest.TestCase):
         self.fixture = fixtures.AggregateTest()
         self.fixture.setUp()
         self.addCleanup(self.fixture.doCleanups)
-        self.fixture.shared_plan()
         # Match the independently captured production node ordering using test credentials.
         sources = {s['name']: s for s in self.fixture.plan['sources']}
         self.fixture.plan['sources'] = [sources[name] for name in ('cstone', 'lax', 'gcloud')]
@@ -120,11 +119,16 @@ class AggregateDailyTest(unittest.TestCase):
                            'dns': main['dns'] | {'nameserver-policy': {
                                name: servers for name, servers in main['dns']['nameserver-policy'].items()
                                if name not in added_dns | overseas_dns}},
-                           # The latency pool now holds only verified nodes of ordinary servers.
-                           'proxy-groups': [group | {'proxies': [p['name'] for p in main['proxies']
-                                                                 if not p['name'].endswith('/Reality-WARP')]}
-                                            if group['name'] == '⚡ 自动测速' else group
-                                            for group in main['proxy-groups']]}
+                           'proxy-groups': [g.copy() for g in main['proxy-groups']]}
+        # Check the current VPS fixture before restoring only the retired backup for the historical hash.
+        groups = {g['name']: g for g in baseline['proxy-groups']}
+        names = [f'{alias}/{protocol}' for alias in ('cstone', 'lax', 'gcloud')
+                 for protocol in ('Reality', 'HY2', 'AnyTLS')]
+        self.assertEqual(groups['🛡 敏感服务']['proxies'], ['cstone/Reality', 'gcloud/Reality'])
+        self.assertEqual(groups['🔧 手动选择']['proxies'], names)
+        groups['🛡 敏感服务']['proxies'] = ['cstone/Reality', 'gcloud/CDN']
+        for group in ('🔧 手动选择', '⚡ 自动测速'):
+            groups[group]['proxies'] = names + ['gcloud/CDN']
         auto = next(g for g in main['proxy-groups'] if g['name'] == '⚡ 自动测速')
         self.assertEqual(auto['proxies'], ['lax/Reality'])
         for name in added_dns:
@@ -140,7 +144,7 @@ class AggregateDailyTest(unittest.TestCase):
         self.fixture.save_plan()
         self.fixture.generate()
         before = self.outputs()
-        self.fixture.plan['mihomo_agy_proxy'] = 'gcloud/CDN'
+        self.fixture.plan['mihomo_agy_proxy'] = 'gcloud/Reality'
         self.fixture.save_plan()
         self.fixture.generate()
         after = self.outputs()
@@ -152,26 +156,26 @@ class AggregateDailyTest(unittest.TestCase):
             'non-Mihomo outputs changed')
 
         expected_rules = [
-            'AND,((PROCESS-NAME,agy_acp_server.par),(DOMAIN-SUFFIX,googleapis.com)),gcloud/CDN',
-            'AND,((PROCESS-NAME,localharness_external),(DOMAIN-SUFFIX,googleapis.com)),gcloud/CDN',
-            'AND,((PROCESS-NAME,agy),(DOMAIN-SUFFIX,googleapis.com)),gcloud/CDN',
+            'AND,((PROCESS-NAME,agy_acp_server.par),(DOMAIN-SUFFIX,googleapis.com)),gcloud/Reality',
+            'AND,((PROCESS-NAME,localharness_external),(DOMAIN-SUFFIX,googleapis.com)),gcloud/Reality',
+            'AND,((PROCESS-NAME,agy),(DOMAIN-SUFFIX,googleapis.com)),gcloud/Reality',
             'AND,((PROCESS-PATH,/Applications/Antigravity.app/Contents/Resources/bin/language_server),'
-            '(DOMAIN-SUFFIX,googleapis.com)),gcloud/CDN',
-            'DOMAIN-SUFFIX,aistudio.google.com,gcloud/CDN',
-            'DOMAIN-SUFFIX,ai.google.dev,gcloud/CDN',
-            'DOMAIN-SUFFIX,generativelanguage.googleapis.com,gcloud/CDN',
-            'DOMAIN,accounts.google.com,gcloud/CDN',
-            'DOMAIN,oauth2.googleapis.com,gcloud/CDN',
-            'DOMAIN-SUFFIX,gemini.google.com,gcloud/CDN',
-            'DOMAIN,geminiweb-pa.clients6.google.com,gcloud/CDN',
+            '(DOMAIN-SUFFIX,googleapis.com)),gcloud/Reality',
+            'DOMAIN-SUFFIX,aistudio.google.com,gcloud/Reality',
+            'DOMAIN-SUFFIX,ai.google.dev,gcloud/Reality',
+            'DOMAIN-SUFFIX,generativelanguage.googleapis.com,gcloud/Reality',
+            'DOMAIN,accounts.google.com,gcloud/Reality',
+            'DOMAIN,oauth2.googleapis.com,gcloud/Reality',
+            'DOMAIN-SUFFIX,gemini.google.com,gcloud/Reality',
+            'DOMAIN,geminiweb-pa.clients6.google.com,gcloud/Reality',
         ]
-        added_pins = [f'{match},gcloud/CDN' for match in fixtures.GOOGLE_WEB_RULES]
+        added_pins = [f'{match},gcloud/Reality' for match in fixtures.GOOGLE_WEB_RULES]
         expected_rules.extend(added_pins)
         rules = main['rules']
         indexes = [rules.index(rule) for rule in expected_rules]
         self.assertTrue(all(rules.count(rule) == 1 for rule in expected_rules))
         self.assertEqual(indexes, list(range(indexes[0], indexes[0] + len(expected_rules))))
-        old_ai_rules = [rule.replace('gcloud/CDN', '🤖 AI / Meta 服务')
+        old_ai_rules = [rule.replace('gcloud/Reality', '🤖 AI / Meta 服务')
                         for rule in expected_rules if rule not in added_pins]
         baseline_other_rules = list(before_main['rules'])
         for rule in old_ai_rules:

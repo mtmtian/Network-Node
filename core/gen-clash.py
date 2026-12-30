@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Generate Stash-first, Mihomo-compatible YAML configs, one shared identity per client.
 
-Reads deploy.conf (DEVICES, REALITY_PORT, REALITY_SNI, PROJECT_ID, REGION) and
+Reads deploy.conf (DEVICES, REALITY_PORT, REALITY_SNI) and
 .secrets.env (STATIC_IP, REALITY_PUBLIC, REALITY_SHORTID, HY2_PORT,
 ANYTLS_PORT, ANYTLS_PASS, and per-device REALITY_UUID_<dev> / HY2_PASS_<dev>).
 
 Reality/Hysteria2 use per-device credentials. AnyTLS uses one automatically
 managed password per profile; removing a device rotates it during deployment.
-Strict routing uses Reality/CDN only; daily routing also offers HY2/AnyTLS.
+Strict routing uses Reality only; daily routing also offers HY2/AnyTLS.
 """
 import pathlib
 import os
@@ -69,51 +69,14 @@ identity = args.identity or env.get("CLIENT_IDENTITY", "").strip() or ("mac" if 
 if identity not in devices:
     sys.exit("ERROR: CLIENT_IDENTITY/--identity 必须是 DEVICES 中的已有身份")
 
-# ── CDN 套娃出口（可选）──
-# 启用条件：CDN_ENABLE=true 且 CF/WS 参数齐全。启用时把 US-CDN 作为一个普通节点
-# 加入现有节点池（节点策略 / 自动测速 / 手动选择），分流规则完全不变；
-# 关闭时所有 CDN 占位符为空，与历史行为完全一致（向后兼容）。
-CDN_HOSTNAME = env.get("CDN_HOSTNAME", "")
-CDN_WS_PATH = env.get("CDN_WS_PATH", "").lstrip("/")
-CDN_ONLY = env.get("CDN_ONLY", "false") == "true"
-cdn_on = env.get("CDN_ENABLE", "false") == "true" and bool(CDN_HOSTNAME) and bool(CDN_WS_PATH)
-if CDN_ONLY and not cdn_on:
-    sys.exit("ERROR: CDN_ONLY=true 但 CDN_ENABLE/CDN_HOSTNAME/CDN_WS_PATH 不完整")
-
-WARP_ENABLE = env.get("WARP_ENABLE", "false") == "true"
-WARP_REALITY_PORT = env.get("WARP_REALITY_PORT", "").strip()
 PRIVACY_MODE = env.get("PRIVACY_MODE", "false") == "true"
-if WARP_ENABLE and CDN_ONLY:
-    sys.exit("ERROR: WARP_ENABLE=true 不能与 CDN_ONLY=true 同时使用（会重新暴露 VPS 入口）")
-
-required = ["DEVICES"]
-if not CDN_ONLY:
-    required += [
-        "STATIC_IP",
-        "REALITY_PORT", "REALITY_PUBLIC", "REALITY_SHORTID",
-        "HY2_PORT",
-        "ANYTLS_PORT", "ANYTLS_PASS",
-    ]
-else:
-    required += ["CDN_HOSTNAME", "CDN_WS_PATH"]
-if WARP_ENABLE:
-    required.append("WARP_REALITY_PORT")
+required = ["DEVICES", "STATIC_IP", "REALITY_PORT", "REALITY_PUBLIC", "REALITY_SHORTID",
+            "HY2_PORT", "ANYTLS_PORT", "ANYTLS_PASS"]
 missing = [k for k in required if not env.get(k)]
 if missing:
     sys.exit(f"ERROR: 缺少必要变量 {missing}（应由部署入口自动生成，请检查 profile 状态）")
-for device in (identity,):
-    if not CDN_ONLY and (
-        not env.get(f"REALITY_UUID_{device}") or not env.get(f"HY2_PASS_{device}")
-    ):
-        sys.exit(
-            f"ERROR: 设备 {device} 缺少 REALITY_UUID_{device} / HY2_PASS_{device}"
-        )
-    if cdn_on and not env.get(f"CDN_UUID_{device}"):
-        sys.exit(f"ERROR: CDN_ENABLE=true 但设备 {device} 缺少 CDN_UUID_{device}")
-    if WARP_ENABLE and not env.get(f"WARP_REALITY_UUID_{device}"):
-        sys.exit(
-            f"ERROR: WARP_ENABLE=true 但设备 {device} 缺少 WARP_REALITY_UUID_{device}"
-        )
+if not env.get(f"REALITY_UUID_{identity}") or not env.get(f"HY2_PASS_{identity}"):
+    sys.exit(f"ERROR: 设备 {identity} 缺少 REALITY_UUID_{identity} / HY2_PASS_{identity}")
 
 HY2_PORT_RANGE = env.get("HY2_PORT_RANGE", "").strip()
 HY2_HOP_INTERVAL = env.get("HY2_HOP_INTERVAL", "").strip()
@@ -131,7 +94,6 @@ HY2_OBFS_ENABLE = env.get("HY2_OBFS_ENABLE", "false") == "true"
 HY2_OBFS_PASSWORD = env.get("HY2_OBFS_PASSWORD", "").strip()
 if HY2_OBFS_ENABLE and not HY2_OBFS_PASSWORD:
     sys.exit("ERROR: HY2_OBFS_ENABLE=true 但缺少 HY2_OBFS_PASSWORD")
-CDN_REF = '\n      - "US-CDN"' if cdn_on else ""
 
 # ── Hysteria2 Brutal 拥塞控制（可选）──
 # 只有同时设置 HY2_UP / HY2_DOWN 才注入 up/down，激活 Brutal（无视丢包按固定带宽发送），
@@ -141,59 +103,11 @@ HY2_UP = env.get("HY2_UP", "").strip()
 HY2_DOWN = env.get("HY2_DOWN", "").strip()
 
 
-def cdn_proxy_block(dev_cdn_uuid):
-    """US-CDN 节点（VLESS+WS+TLS，经 Cloudflare）。CDN 关闭时返回空串。"""
-    if not cdn_on:
-        return ""
-    return (
-        '  - name: "US-CDN"\n'
-        "    type: vless\n"
-        f"    server: {CDN_HOSTNAME}\n"
-        "    port: 443\n"
-        f"    uuid: {dev_cdn_uuid}\n"
-        "    network: ws\n"
-        "    tls: true\n"
-        "    udp: true\n"
-        f"    servername: {CDN_HOSTNAME}\n"
-        f"    sni: {CDN_HOSTNAME}\n"
-        "    client-fingerprint: chrome\n"
-        "    ws-opts:\n"
-        f'      path: "/{CDN_WS_PATH}"\n'
-        "      headers:\n"
-        f"        Host: {CDN_HOSTNAME}\n"
-    )
-
-
-def warp_reality_proxy_block(dev_warp_uuid):
-    """US-Reality-WARP: direct Reality ingress, WARP-only server egress."""
-    if not WARP_ENABLE:
-        return ""
-    return f'''  - name: "US-Reality-WARP"
-    type: vless
-    server: {env['STATIC_IP']}
-    port: {WARP_REALITY_PORT}
-    uuid: {dev_warp_uuid}
-    network: tcp
-    tls: true
-    udp: true
-    flow: xtls-rprx-vision
-    servername: "{env.get('REALITY_SNI', '')}"
-    sni: "{env.get('REALITY_SNI', '')}"
-    client-fingerprint: chrome
-    reality-opts:
-      public-key: {env['REALITY_PUBLIC']}
-      short-id: "{env['REALITY_SHORTID']}"
-'''
-
-
 def node_ref_block(names):
     return "\n".join(f'      - "{name}"' for name in names)
 
 
 def direct_proxy_blocks(dev_uuid, hy2_password):
-    if CDN_ONLY:
-        return "", "", ""
-
     hy2_port = (
         f"    ports: {HY2_PORT_RANGE}\n"
         if HY2_PORT_RANGE
@@ -259,7 +173,6 @@ template_revision = hashlib.sha256(
     + pathlib.Path(__file__).with_name("sensitive-services.json").read_bytes()
 ).hexdigest()[:12]
 for CLIENT_TARGET in targets:
-    dev = identity
     HY2_PIN = ""
     if not HY2_ACME_ENABLE and HY2_CERT_SHA256:
         pin_field = "server-cert-fingerprint" if CLIENT_TARGET == "stash" else "fingerprint"
@@ -270,62 +183,40 @@ for CLIENT_TARGET in targets:
             match = re.fullmatch(r"(\d+(?:\.\d+)?)\s*([kmg]?bps)?", value, re.I)
             return float(match[1]) * {None: 1, "bps": 0.000001, "kbps": 0.001, "mbps": 1, "gbps": 1000}[match[2].lower() if match[2] else None]
         HY2_BW = f"    up-speed: {mbps(HY2_UP):g}\n    down-speed: {mbps(HY2_DOWN):g}\n"
-    uuid = env.get(f"REALITY_UUID_{dev}")
-    hy2pw = env.get(f"HY2_PASS_{dev}")
-    dev_cdn_uuid = env.get(f"CDN_UUID_{dev}", "")
-    dev_warp_uuid = env.get(f"WARP_REALITY_UUID_{dev}", "")
-
     reality_proxy, hy2_proxy, anytls_proxy = direct_proxy_blocks(
-        uuid or "", f"{dev}:{hy2pw}" if hy2pw else ""
+        env[f"REALITY_UUID_{identity}"], identity + ":" + env[f"HY2_PASS_{identity}"]
     )
-    warp_proxy = warp_reality_proxy_block(dev_warp_uuid)
-    direct_nodes = [] if CDN_ONLY else ["US-Reality", "US-HY2", "US-AnyTLS"]
-    warp_nodes = ["US-Reality-WARP"] if WARP_ENABLE else []
-    ai_nodes = ["US-CDN"] if CDN_ONLY else ["US-Reality"]
-    if cdn_on and not CDN_ONLY:
-        ai_nodes.append("US-CDN")
+    ai_nodes = ["US-Reality"]
+    nodes = node_ref_block(["US-Reality", "US-HY2", "US-AnyTLS"])
     cn_policy_options = (
         '      - "🌐 代理流量"\n      - DIRECT'
         if PRIVACY_MODE
         else '      - DIRECT\n      - "🌐 代理流量"'
     )
-    fallback_nodes = direct_nodes[:1]
-    if cdn_on:
-        fallback_nodes.append("US-CDN")
-    fallback_nodes.extend(direct_nodes[1:])
-    auto_nodes = fallback_nodes
-    all_nodes = (["US-CDN"] if cdn_on else []) + direct_nodes + warp_nodes
-    if not fallback_nodes:
-        sys.exit("ERROR: 没有可用的代理节点")
 
     yaml = TEMPLATE.format(
-        DEVICE="shared",
+        CONFIG_LABEL="config — device: shared",
         PROFILE_OWNER=PROFILE or FILE_PREFIX,
         TARGET_LABEL=CLIENT_TARGET,
         STRICT_LABEL=str(AI_STRICT_MODE).lower(),
         TEMPLATE_REVISION=template_revision,
         SENSITIVE_RULES=domain_rules("🤖 AI 隐私出口"),
-        APP_RULES=app_rules(CLIENT_TARGET, "mac", "🤖 AI 隐私出口"),
+        APP_RULES=app_rules(CLIENT_TARGET, "🤖 AI 隐私出口"),
         DNS_FOLLOW_RULE="  follow-rule: true" if CLIENT_TARGET == "stash" else "  respect-rules: true",
         STUN_PROTOCOL_RULE="  - PROTOCOL,STUN,🤖 AI 隐私出口" if CLIENT_TARGET == "stash" else "",
         SERVER_LABEL=(
             f"{env['STATIC_IP']} | primary: VLESS+Reality:{env['REALITY_PORT']} | "
             f"{'reserved' if AI_STRICT_MODE else 'fallback'}: Hysteria2:{env['HY2_PORT']}/udp, AnyTLS:{env['ANYTLS_PORT']}/tcp"
-            if not CDN_ONLY
-            else "Cloudflare Tunnel only"
         ),
         REALITY_PROXY=reality_proxy,
         HY2_PROXY=hy2_proxy,
         ANYTLS_PROXY=anytls_proxy,
-        WARP_PROXY=warp_proxy,
-        CDN_PROXY=cdn_proxy_block(dev_cdn_uuid),
-        CDN_REF=CDN_REF,
         AI_PROXIES=node_ref_block(ai_nodes),
         CN_POLICY_OPTIONS=cn_policy_options,
-        FALLBACK_PROXIES=node_ref_block(fallback_nodes),
-        AUTO_PROXIES=node_ref_block(auto_nodes),
-        MANUAL_PROXIES=node_ref_block(all_nodes),
-        ALL_PROXIES=node_ref_block(all_nodes),
+        FALLBACK_PROXIES=nodes,
+        AUTO_PROXIES=nodes,
+        MANUAL_PROXIES=nodes,
+        ALL_PROXIES=nodes,
         **env,
     )
     yaml = adapt_config(yaml, CLIENT_TARGET, AI_STRICT_MODE, ai_nodes)

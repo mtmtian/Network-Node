@@ -51,10 +51,7 @@ def first_hit(rules, host):
     return None
 
 
-def node_text(form, name, server, **fields):
-    """One node in either shape a node reaches the composer: the generator block or the snapshot JSON line."""
-    if form == 'json':
-        return '  - ' + json.dumps({'name': name, 'server': server, **fields}, ensure_ascii=False) + '\n'
+def node_text(name, server, **fields):
     text = f'  - name: {json.dumps(name)}\n    server: {server}\n'
     for key, value in fields.items():
         if isinstance(value, dict):
@@ -71,7 +68,6 @@ class DedicatedFixture(unittest.TestCase):
         self.fixture = fixtures.AggregateTest()
         self.fixture.setUp()
         self.addCleanup(self.fixture.doCleanups)
-        self.fixture.shared_plan()
         self.fixture.pin_hy2('fast')
         self.fixture.add_source('trade', 'tradesrv', pin=True)
         self.fixture.add_source('social', 'socialsrv', pin=True)
@@ -126,8 +122,8 @@ class DedicatedPoolsTest(DedicatedFixture):
                 groups = {g['name']: g for g in cfg['proxy-groups']}
                 self.assertNotIn(aggregate.GOOGLE_AI, groups)
                 self.assertEqual(len(cfg['proxy-groups']), 12)
-                self.assertNotIn(aggregate.TRADING_MANUAL, groups)
-                self.assertNotIn(aggregate.SOCIAL_MANUAL, groups)
+                self.assertNotIn('📈 交易·手动', groups)
+                self.assertNotIn('💬 社媒·手动', groups)
                 self.assertEqual({name for name, group in groups.items() if 'hidden' in group},
                                  {aggregate.TRADING_AUTO, aggregate.SOCIAL_AUTO})
                 for name in (aggregate.TRADING_AUTO, aggregate.SOCIAL_AUTO):
@@ -146,7 +142,7 @@ class DedicatedPoolsTest(DedicatedFixture):
                 self.assertEqual(groups[aggregate.MANUAL]['proxies'], nodes)
                 self.assertEqual(groups[aggregate.OVERSEAS]['proxies'],
                                  [aggregate.AUTO, aggregate.SENSITIVE, aggregate.MANUAL])
-                self.assertEqual(groups[aggregate.SENSITIVE]['proxies'], ['cstone/Reality', 'gcloud/CDN'])
+                self.assertEqual(groups[aggregate.SENSITIVE]['proxies'], ['cstone/Reality', 'gcloud/Reality'])
                 self.assertEqual(groups[aggregate.SENSITIVE]['type'], 'select' if target == 'mihomo' else 'fallback')
 
     def test_auto_pool_holds_only_verified_nodes_of_ordinary_servers(self):
@@ -170,7 +166,7 @@ class DedicatedPoolsTest(DedicatedFixture):
         # Standalone files keep only their own server, minus nodes that fail verification.
         for target in CLIENTS:
             directory = self.fixture.output(target=target).parent
-            expected = {'cstone': ['cstone/Reality'], 'gcloud': ['gcloud/Reality', 'gcloud/CDN'],
+            expected = {'cstone': ['cstone/Reality'], 'gcloud': ['gcloud/Reality'],
                         'lax': ['lax/Reality', 'lax/HY2']}
             for alias, members in expected.items():
                 with self.subTest(client=target, standalone=alias):
@@ -190,36 +186,33 @@ class DedicatedPoolsTest(DedicatedFixture):
         kinds = {'reality': {'type': 'vless', 'tls': True, 'reality-opts': {'public-key': 'placeholder-key'}},
                  'skipping': {'type': 'hysteria2', 'skip-cert-verify': True},
                  'pinned': {'type': 'hysteria2', 'skip-cert-verify': True, 'fingerprint': 'aa'},
-                 'checked': {'type': 'vless', 'tls': True, 'skip-cert-verify': False}}
-        for form in ('block', 'json'):
-            def node(name, host, kind):
-                fields = dict(kinds[kind])
-                if kind == 'reality':
-                    fields['reality-opts'] = {'public-key': f'placeholder-key-{host}'}
-                return node_text(form, name, f'203.0.113.{host}', **fields)
-            with self.subTest(form=form):
-                nodes = {'sens/Reality': node('sens/Reality', 21, 'reality'),
-                         'ord/Reality': node('ord/Reality', 22, 'reality'),
-                         'ord/Reality-WARP': node('ord/Reality-WARP', 22, 'reality'),
-                         'ord/HY2': node('ord/HY2', 22, 'skipping'), 'ord/CDN': node('ord/CDN', 22, 'checked'),
-                         'pin/HY2': node('pin/HY2', 23, 'pinned')}
-                text = aggregate.groups(nodes, ['sens/Reality'], 'mihomo', daily=False)
-                auto = text.split('name: "⚡ 自动测速"')[1].split('name:')[0]
-                self.assertEqual(re.findall(r'- "([^"]+)"', auto), ['ord/Reality', 'ord/CDN', 'pin/HY2'])
-                only_sensitive = {'sens/Reality': node('sens/Reality', 21, 'reality'),
-                                  'sens/HY2': node('sens/HY2', 21, 'skipping')}
-                with self.assertRaisesRegex(ValueError, '自动测速没有可用节点'):
-                    aggregate.groups(only_sensitive, ['sens/Reality'], 'mihomo')
-                # A standalone file is its own server, so the sensitive alias is the whole pool.
-                text = aggregate.groups(only_sensitive, ['sens/Reality'], 'mihomo', standalone=True)
-                self.assertEqual(re.findall(r'- "([^"]+)"', text.split('name: "⚡ 自动测速"')[1].split('name:')[0]),
-                                 ['sens/Reality'])
-                # The fallback list may only name verified nodes; a select list is chosen by the user.
-                unverified = {'sens/Reality': node('sens/Reality', 21, 'skipping'),
-                              'ord/Reality': node('ord/Reality', 22, 'reality')}
-                with self.assertRaisesRegex(ValueError, '敏感服务主备节点必须已校验服务器证书'):
-                    aggregate.groups(unverified, ['sens/Reality'], 'stash', daily=False)
-                aggregate.groups(unverified, ['sens/Reality'], 'mihomo', daily=True)
+                 'checked': {'type': 'anytls', 'skip-cert-verify': False}}
+        def node(name, host, kind):
+            fields = dict(kinds[kind])
+            if kind == 'reality':
+                fields['reality-opts'] = {'public-key': f'placeholder-key-{host}'}
+            return node_text(name, f'203.0.113.{host}', **fields)
+        nodes = {'sens/Reality': node('sens/Reality', 21, 'reality'),
+                 'ord/Reality': node('ord/Reality', 22, 'reality'),
+                 'ord/HY2': node('ord/HY2', 22, 'skipping'), 'ord/AnyTLS': node('ord/AnyTLS', 22, 'checked'),
+                 'pin/HY2': node('pin/HY2', 23, 'pinned')}
+        text = aggregate.groups(nodes, ['sens/Reality'], 'mihomo', daily=False)
+        auto = text.split('name: "⚡ 自动测速"')[1].split('name:')[0]
+        self.assertEqual(re.findall(r'- "([^"]+)"', auto), ['ord/Reality', 'ord/AnyTLS', 'pin/HY2'])
+        only_sensitive = {'sens/Reality': node('sens/Reality', 21, 'reality'),
+                          'sens/HY2': node('sens/HY2', 21, 'skipping')}
+        with self.assertRaisesRegex(ValueError, '自动测速没有可用节点'):
+            aggregate.groups(only_sensitive, ['sens/Reality'], 'mihomo')
+        # A standalone file is its own server, so the sensitive alias is the whole pool.
+        text = aggregate.groups(only_sensitive, ['sens/Reality'], 'mihomo', standalone=True)
+        self.assertEqual(re.findall(r'- "([^"]+)"', text.split('name: "⚡ 自动测速"')[1].split('name:')[0]),
+                         ['sens/Reality'])
+        # The fallback list may only name verified nodes; a select list is chosen by the user.
+        unverified = {'sens/Reality': node('sens/Reality', 21, 'skipping'),
+                      'ord/Reality': node('ord/Reality', 22, 'reality')}
+        with self.assertRaisesRegex(ValueError, '敏感服务主备节点必须已校验服务器证书'):
+            aggregate.groups(unverified, ['sens/Reality'], 'stash', daily=False)
+        aggregate.groups(unverified, ['sens/Reality'], 'mihomo', daily=True)
 
     def test_rules_keep_precedence_and_never_pin_a_node(self):
         for target, cfg in self.render().items():
@@ -353,20 +346,21 @@ class DedicatedPoolsTest(DedicatedFixture):
                                 capture_output=True, text=True, timeout=180)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
-    def test_process_fallback_follows_the_mac_device_in_per_device_plans(self):
+    def test_process_fallback_is_independent_of_the_shared_credential(self):
         fixture = fixtures.AggregateTest()
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)
         fixture.add_source('trade', 'tradesrv')
         fixture.plan['trading_proxy'] = 'tradesrv/Reality'
-        fixture.save_plan()
-        self.assertEqual(fixture.generate(), 0)
-        for target in CLIENTS:
-            for device in ('mac', 'iphone'):
-                rules = fixtures.yaml.safe_load(fixture.output(device, target).read_text())['rules']
+        for identity in ('mac', 'iphone'):
+            fixture.plan['credential_identity'] = identity
+            fixture.save_plan()
+            self.assertEqual(fixture.generate(), 0)
+            for target in CLIENTS:
+                rules = fixtures.yaml.safe_load(fixture.output(target=target).read_text())['rules']
                 process = [r for r in rules if r.startswith(('PROCESS-', 'AND,((PROCESS-PATH-REGEX'))
                            and r.endswith(',' + aggregate.TRADING)]
-                self.assertEqual(len(process), int(target == 'mihomo' and device == 'mac'), (target, device))
+                self.assertEqual(len(process), int(target == 'mihomo'), (target, identity))
 
     def test_new_ai_hosts_route_to_the_ai_group_in_both_clients(self):
         hosts = ('sora.com', 'chat.sora.com', 'www.poe.com', 'labs.google', 'flow.labs.google',
@@ -588,8 +582,8 @@ class DedicatedPoolsTest(DedicatedFixture):
         original = dict(self.fixture.plan)
         for key, value, error in (
                 ('trading_proxy', 'tradesrv/HY2', '必须指定 Reality'), ('trading_proxy', 'tradesrv/AnyTLS', '必须指定 Reality'),
-                ('trading_proxy', 'tradesrv/CDN', '必须指定 Reality'),
-                ('social_proxy', 'socialsrv/AnyTLS', 'Reality 或 HY2'), ('social_proxy', 'socialsrv/CDN', 'Reality 或 HY2')):
+                ('trading_proxy', 'tradesrv/AnyTLS', '必须指定 Reality'),
+                ('social_proxy', 'socialsrv/AnyTLS', 'Reality 或 HY2')):
             with self.subTest(**{key: value}):
                 # Start every case from the original plan and no output, so one failing case cannot change the next.
                 for target in CLIENTS:
@@ -609,13 +603,9 @@ class DedicatedPoolsTest(DedicatedFixture):
                 self.assertEqual(groups[aggregate.SOCIAL_AUTO]['proxies'], ['socialsrv/Reality', 'socialsrv/HY2'])
                 self.assertEqual(groups[aggregate.TRADING_AUTO]['proxies'], ['tradesrv/Reality', 'tradesrv/HY2'])
 
-    def test_dedicated_pools_never_hold_cdn_or_anytls_or_an_unverified_hy2(self):
-        # Give both dedicated servers a CDN node as well; AnyTLS is unverified and only manual already.
+    def test_dedicated_pools_never_hold_anytls_or_an_unverified_hy2(self):
         for profile in ('trade', 'social'):
-            path = self.fixture.root / 'profiles' / profile / 'deploy.conf'
-            path.write_text(path.read_text().replace('CDN_ENABLE=false', 'CDN_ENABLE=true')
-                            .replace('cdn.example.com', f'cdn-{profile}.example.com'))
-            secrets =self.fixture.root / 'profiles' / profile / '.secrets.env'
+            secrets = self.fixture.root / 'profiles' / profile / '.secrets.env'
             secrets.write_text(secrets.read_text().replace(fixtures.HY2_PIN, ''))
         self.fixture.plan['social_proxy'] = 'socialsrv/Reality'
         self.fixture.save_plan()
@@ -694,20 +684,6 @@ class DedicatedPoolsTest(DedicatedFixture):
                     with self.assertRaisesRegex(ValueError, 'unmatched_overseas 必须为布尔值'):
                         self.fixture.generate()
                     self.assert_not_written()
-
-    def test_a_main_file_with_trading_and_social_groups_cannot_be_imported_as_a_snapshot(self):
-        # Given the production intent, whose main file holds the trading and social groups (a daily Mihomo file is no source at all)
-        self.fixture.plan['mihomo_main_policy'] = 'strict'
-        self.fixture.save_plan()
-        self.render()
-        for target in CLIENTS:
-            with self.subTest(client=target):
-                name = f'main-{target}'
-                # When it is imported as a snapshot, Then the import refuses before creating anything, naming no address
-                with self.assertRaisesRegex(ValueError, f'专用分组「{aggregate.TRADING}」') as caught:
-                    fixtures.import_snapshot(self.fixture.root, name, self.fixture.output(target=target))
-                self.assertNotIn('203.0.113', str(caught.exception))
-                self.assertFalse((self.fixture.root / 'profiles' / name).exists())
 
     def test_grok_is_not_a_social_service_and_its_domains_stay_with_ai(self):
         self.fixture.plan['social_services'] = ['youtube', 'grok']

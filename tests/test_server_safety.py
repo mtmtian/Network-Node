@@ -48,16 +48,19 @@ test "$(cat installed)" = release
         result = self.run_shell(script)
         self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_running_cloudflared_without_connections_fails_readiness(self):
-        source = (ROOT / 'core/setup-server.sh').read_text()
-        start = source.index('if [ "${CDN_ENABLE:-false}" = "true" ]; then\n  echo "=== Waiting')
-        fragment = source[start:source.index('\necho "=== [8/8]', start)]
-        for connections in ('0', '2'):
-            result = self.run_shell('''
-sleep() { :; }
-curl() { printf 'cloudflared_tunnel_ha_connections %s\n' "$CONNECTIONS"; }
-''' + fragment, CDN_ENABLE='true', CONNECTIONS=connections)
-            self.assertEqual(result.returncode == 0, connections == '2', result.stderr)
+    def test_readiness_refuses_retired_services_without_touching_them(self):
+        provider = (ROOT / 'providers/vps.sh').read_text()
+        guard = provider[provider.index('for marker in '):provider.index('printf "%s|%s"')]
+        guard = guard.replace('/etc/', './')
+        for name in ('cloudflared/env', 'systemd/system/network-node-warp-healthcheck.timer'):
+            path = self.root / name
+            path.parent.mkdir(parents=True)
+            path.write_text('unchanged')
+            result = self.run_shell(guard)
+            self.assertEqual(result.returncode, 45, result.stderr)
+            self.assertEqual(path.read_text(), 'unchanged')
+            path.unlink()
+        self.assertEqual(self.run_shell(guard).returncode, 0)
 
     def test_xray_staging_retains_json_extension_and_validation_precedes_replace(self):
         source = (ROOT / 'core/setup-server.sh').read_text()
@@ -85,7 +88,7 @@ mock_xray() {
         script = (ROOT / "providers/vps.sh").read_text().split("<<'REMOTE_FIREWALL'\n", 1)[1].split("\nREMOTE_FIREWALL", 1)[0]
         script = script.replace("/var/lib/network-node", str(self.root / "managed"))
         defaults = dict(SSH_PORT="2222", REALITY_PORT="443", HY2_PORT="31000", HY2_PORT_RANGE="32000-32010",
-                        ANYTLS_PORT="21000", WARP_ENABLE="true", WARP_REALITY_PORT="41000", CDN_ONLY="false")
+                        ANYTLS_PORT="21000")
         return self.run_shell('sudo() { "$@"; }\nufw() { printf "%s\\n" "$*" >> "$PWD/ufw.log"; }\n' + script,
                               **(defaults | env))
 
@@ -94,9 +97,10 @@ mock_xray() {
         self.assertEqual(result.returncode, 0, result.stderr)
         previous = self.root / "managed/ufw-ports"
         self.assertIn("32000:32010/udp", previous.read_text())
-        self.assertIn("41000/tcp", previous.read_text())
+        # A port opened by a removed feature is still in the managed list on upgrade.
+        previous.write_text(previous.read_text() + "41000/tcp\n")
         (self.root / "ufw.log").write_text("")
-        result = self.firewall(WARP_ENABLE="false", HY2_PORT_RANGE="", HY2_PORT="33000")
+        result = self.firewall(HY2_PORT_RANGE="", HY2_PORT="33000")
         self.assertEqual(result.returncode, 0, result.stderr)
         log = (self.root / "ufw.log").read_text()
         self.assertLess(log.index("allow 2222/tcp"), log.index("delete allow"))
@@ -105,12 +109,14 @@ mock_xray() {
         self.assertNotIn("reset", log)
         self.assertNotIn("delete allow 2222/tcp", log)
 
-    def test_cdn_only_never_closes_ssh_on_a_former_proxy_port(self):
-        result = self.firewall(SSH_PORT="443", CDN_ONLY="true")
+    def test_ssh_on_a_former_proxy_port_is_never_closed(self):
+        self.assertEqual(self.firewall().returncode, 0)
+        result = self.firewall(SSH_PORT="443", REALITY_PORT="8443")
         self.assertEqual(result.returncode, 0, result.stderr)
         log = (self.root / "ufw.log").read_text()
         self.assertNotIn("delete allow 443/tcp", log)
-        self.assertEqual((self.root / "managed/ufw-ports").read_text(), "443/tcp\n")
+        self.assertIn("delete allow 2222/tcp", log)
+        self.assertIn("443/tcp\n", (self.root / "managed/ufw-ports").read_text())
 
     def ssh_hardening(self, mode):
         source = (ROOT / "core/setup-server.sh").read_text()

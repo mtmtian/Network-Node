@@ -36,7 +36,7 @@ jobs:
 
       - name: Check shell syntax
         run: |
-          for script in deploy.sh deploy-gcp.sh deploy-vps.sh core/*.sh providers/*.sh; do
+          for script in deploy-vps.sh core/*.sh providers/*.sh; do
             bash -n "$script"
           done
 

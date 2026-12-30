@@ -47,11 +47,11 @@ For a replacement server with the panel-bound key already verified, use the curr
 This sequence:
 
 1. Checks Debian/Ubuntu, x86_64/aarch64, root or passwordless sudo, and systemd before creating profile state.
-2. Copies only `profiles/cstonecloud-cuii-a/deploy.conf`, resetting `CLIENT_FILE_PREFIX` to `cstone-next`. It never copies `.secrets.env`, SSH keys, or generated client YAML.
+2. Copies only the protocol preferences in `profiles/cstonecloud-cuii-a/deploy.conf`, resetting `CLIENT_FILE_PREFIX` to `cstone-next` and dropping connection settings and retired CDN/WARP/GCP options. It never copies `.secrets.env`, SSH keys, or generated client YAML.
 3. Generates independent credentials under `profiles/cstone-next/`.
 4. Creates and verifies the `mt` sudo user before disabling root/password SSH.
 5. Installs the server stack and fails the deployment if any required systemd unit is inactive.
-6. Generates `clash-configs/cstone-next-*.yaml` without changing the current `cstonecloud-*.yaml` files.
+6. Generates `clash-configs/stash/cstone-next.yaml` and `clash-configs/mihomo/cstone-next.yaml` without changing the source profile's files.
 
 If panel key binding is unavailable or unsuccessful, add `--install-key` to the deployment command. It uses `ssh-copy-id`; the root password is entered interactively and is never stored by this project. To validate an already keyed host without changing it:
 
@@ -60,10 +60,28 @@ If panel key binding is unavailable or unsuccessful, add `--install-key` to the 
   --ssh-key "$HOME/.ssh/cstone_ed25519" --check-only
 ```
 
+## Check retired services before deploying
+
+The repository no longer manages GCP resources, CDN Tunnel, or WARP. It does not stop or delete what older versions created. Before redeploying an older server, a person must check the following:
+
+1. **Clients.** Move devices off the `US-CDN` and `US-Reality-WARP` nodes. A server that used `CDN_ONLY=true` has no direct proxy ports open, so its clients need another server until the new deployment is verified. Deploying opens Reality, Hysteria2, and AnyTLS on the VPS IP.
+2. **Services on the server.** Look for leftovers, including ones other applications may own:
+
+   ```bash
+   systemctl list-unit-files 'cloudflared*' 'warp-svc*' 'network-node-warp*'
+   sudo ls -l /etc/cloudflared/env /etc/systemd/system/network-node-warp-healthcheck.timer
+   ```
+
+   Deployment and `--check-only` stop if either file in the second command exists. Other Tunnel or WARP installations are not detected. After confirming nothing uses a service, stop it and move its files away manually, then run `--check-only` again.
+3. **Local profile.** Set `CDN_ENABLE`, `CDN_ONLY`, and `WARP_ENABLE` to `false` in `deploy.conf`. Any other value also stops rendering and aggregation. To take over a GCP VM as an ordinary VPS, clear `GCP_ACCOUNT` and confirm that its SSH access and cloud firewall work without the removed adapter.
+4. **Cloud resources.** Review the old Tunnel, DNS record, and API token in Cloudflare, and the VM, reserved IP, disks, and firewall rules in Google Cloud. They can remain reachable or billable until someone removes them. Old credentials in `.secrets.env` are unused but not erased.
+
+`python3 node.py validate --profile <profile>` checks the local settings without contacting the server.
+
 ## Cutover and rollback
 
-1. Import a `cstone-next` YAML on one device and verify Reality plus at least one fallback.
-2. Import the remaining device configs only after that smoke test passes.
+1. Import the `cstone-next` YAML on one device and verify Reality plus at least one fallback.
+2. Import it on the remaining devices only after that smoke test passes.
 3. Keep the old cstone server and client profile until the new node has been stable for the chosen observation window.
 4. Cancel or erase the old VPS only as a separate, explicit provider action. This repository deliberately has no automatic destroy path.
 
