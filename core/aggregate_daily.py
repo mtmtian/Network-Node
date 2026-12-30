@@ -1,4 +1,4 @@
-"""Explicit Mihomo main-subscription policy; standalone and Stash stay strict."""
+"""Mihomo daily sections. The main Stash and daily fallback is composed in client_aggregate."""
 
 OVERSEAS_DNS = ('8.8.8.8', '8.8.4.4')
 X_SUFFIXES = ('x.com', 'twitter.com', 'twimg.com', 't.co')

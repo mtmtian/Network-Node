@@ -419,6 +419,18 @@ class DedicatedPoolsTest(DedicatedFixture):
         self.fixture.save_plan()
         self.assertEqual(self.render(), original)
 
+    def test_verified_hy2_on_borrowed_server_joins_only_the_social_pool(self):
+        self.fixture.pin_hy2('primary')
+        self.fixture.plan['social_proxy'] = 'cstone/Reality'
+        self.fixture.plan['sources'] = [s for s in self.fixture.plan['sources'] if s['name'] != 'socialsrv']
+        self.fixture.save_plan()
+        for target, cfg in self.render().items():
+            with self.subTest(client=target):
+                members = {g['name']: g['proxies'] for g in cfg['proxy-groups']}
+                self.assertEqual(members[aggregate.SOCIAL_AUTO], ['cstone/Reality', 'cstone/HY2'])
+                self.assertEqual(members[aggregate.SENSITIVE], self.fixture.plan['sensitive'])
+                self.assertFalse(any(p.startswith('cstone/') for p in members['⚡ 自动测速']))
+
     def test_trading_and_explicit_google_pins_remain_separate(self):
         self.fixture.plan.update(social_proxy='cstone/Reality', trading_proxy='gcloud/Reality')
         self.fixture.save_plan()
@@ -509,7 +521,12 @@ class DedicatedPoolsTest(DedicatedFixture):
                     cfg = self.render()
                     fallback = aggregate.OVERSEAS if value else None
                     self.assertEqual(cfg['stash']['rules'][-1], f'MATCH,{fallback or aggregate.SENSITIVE}')
-                    self.assertEqual('RULE-SET,cn-ip,' + aggregate.CN in cfg['stash']['rules'], value is True)
+                    for target, enabled in [('stash', value is True), ('mihomo', policy == 'daily')]:
+                        for rule in ('RULE-SET,cn-ip,' + aggregate.CN, 'GEOIP,CN,' + aggregate.CN,
+                                     'GEOSITE,category-ai-!cn,' + aggregate.AI,
+                                     'GEOSITE,geolocation-!cn,' + aggregate.OVERSEAS,
+                                     f'RULE-SET,ads-lite,{aggregate.ADS},no-resolve'):
+                            self.assertEqual(rule in cfg[target]['rules'], enabled, (target, rule))
                     default = aggregate.SENSITIVE if policy == 'strict' else aggregate.OVERSEAS
                     self.assertEqual(cfg['mihomo']['rules'][-1], f'MATCH,{fallback or default}')
         self.fixture.plan.update(mihomo_main_policy='daily', unmatched_overseas='true')
