@@ -4,7 +4,7 @@
 
 ## 默认严格策略的分流约定
 
-以下约定适用于默认的 `mihomo_main_policy: strict`、Stash 及单服务器文件。显式启用 Mihomo 主配置的 `daily` 策略时，差异见下节；不要把默认严格策略覆盖到已启用 daily 的线上主订阅。
+以下约定适用于默认的 `mihomo_main_policy: strict`、未启用 `unmatched_overseas` 的 Stash 及单服务器文件。Stash 主配置开启普通海外兜底后的差异见[未匹配流量](#未匹配流量)。不要把默认严格策略覆盖到已启用 daily 的线上主订阅。
 
 | 顺序 | 流量 | 默认出口 |
 |---|---|---|
@@ -22,7 +22,7 @@
 
 普通海外使用 53 个上游服务规则集与 7 项本地补充（70 条），覆盖影音、游戏、新闻、学习、开发下载和通讯，包括 YouTube、Netflix、Telegram、Spotify、Twitch、Reddit、Wikipedia、Threads 等。用户指定的 IBKR、TradingView 另放 `core/trading-services.json`（2 项、18 条），不属于普通清单，见下文。完整来源及取舍见 [普通服务清单来源与边界](ordinary-services-sources.md)。`🌐 普通海外` 默认选择 `⚡ 自动测速`，也可手动改为敏感主备或指定节点。测速组每 300 秒检查节点，不包含 DIRECT；Mihomo 设置 50 ms 切换容差。主配置的测速池排除：`sensitive` 列出的服务器（该服务器的全部协议）、交易服务器、社媒服务器、`manual_only_sources`、Reality-WARP，以及未校验服务器身份的节点。是否已校验按节点解析后的字段、按目标客户端分别判断，与它是生成器输出还是快照里的 JSON 行无关，并且默认不通过（fail closed）。判断先看协议，再看该协议实际使用的认证：VLESS 需要 `tls` 恰为 true；带 `reality-opts` 块时只由非空 `public-key` 证明（块里没有公钥或公钥为空，什么也证明不了），不带块时（如 CDN）需要 `skip-cert-verify` 缺省或恰为 false（由 CA 校验），或带证书指纹；HY2 与 AnyTLS 始终是 TLS，在 `skip-cert-verify` 缺省或恰为 false，或带证书指纹时已校验，它们带的 `reality-opts` 块（例如从 Reality 节点改造后残留的）被忽略；其他类型一律未校验，不论带什么字段。`skip-cert-verify` 为 true 或任何其他取值（null、0、字符串 "true"、"false"、"True"）都按跳过校验处理，VLESS 的 `tls` 为 false、缺失或字符串同样不算，即使它还留着 Reality 公钥。证书指纹只认目标客户端自己读取的键，且必须非空：Mihomo 读 `fingerprint`，Stash 读 `server-cert-fingerprint`，写在另一端的键里不算；`client-fingerprint` 只决定 uTLS 伪装，永远不算指纹。快照统一用 Mihomo 的键名保存：HY2 的 `fingerprint` 在 Stash 渲染时会改名，两端都认；VLESS 和 AnyTLS 写在 `fingerprint` 的指纹只有 Mihomo 认，所以同一节点可能在 Mihomo 的测速池里、不在 Stash 的池里。从生成器文本只解码 `type`、`server`、`tls`、`skip-cert-verify`、两种指纹和 `reality-opts.public-key`，其余行只检查缩进格式，原样输出（密码里合法的 YAML 转义如 `\x41` 不受影响）；被读取的字段若写法有歧义（带注释、单引号、YAML 才有的转义、`null`、数字等），该节点视为未校验，`server` 或 `type` 读不出则按无法识别处理；节点块里重复的键（包括第二个 `name`，以及 `reality-opts` 下重复的 `public-key`）同样无法识别。无法识别的节点格式会让生成失败，不写任何文件。池为空时生成失败，不回退到全部节点。单服务器文件保留本服务器的节点，同样排除未校验节点。
 
-排除整台服务器依赖节点名为「服务器别名/协议」（如 `cstone/Reality`）：部署源生成的节点天然如此，导入的快照必须如此，否则生成失败并提示从汇总主配置文件重新导入。另外一台服务器只承担一个用途（敏感、交易、社媒、仅手动或普通）：用途不同的两个别名若共用同一服务器地址（含 CDN 主机名）或 Reality 公钥，生成失败并指出两个别名和用途；用途相同的两个普通别名可以共用同一台服务器。比较前先规整写法：主机名转小写并去掉一个末尾的根点（`Edge.Example.com.` 与 `edge.example.com` 是同一台）；IP 字面量（IPv4，或带或不带方括号的 IPv6）按标准压缩写法比较（`2001:DB8:0:0::1`、`[2001:db8::1]` 与 `2001:db8::1` 是同一台）；IPv4-mapped IPv6（`::ffff:203.0.113.20`、`::ffff:cb00:7114`、`0:0:0:0:0:ffff:203.0.113.20`，带不带方括号、大小写不限）按它携带的 IPv4 比较，与 `203.0.113.20` 是同一台；以下几种与该 IPv4 不是同一台：IPv4-compatible（`::203.0.113.20`）、NAT64（`64:ff9b::203.0.113.20`），以及带前导零的 IPv4 文本（`203.0.113.020`，Python 不认它是 IP，按主机名处理）；Reality 公钥按原文比较。边界：不做任何解析也不查询 DNS，主机名与它解析出的 IP、两个不同主机名指向同一台机器，都不会被当作同一台服务器，这类共用要在计划里自己避免。生成器节点里的 `server` 必须是不带括号的普通写法，带方括号的 IPv6 在 YAML 里是流序列，读不出，生成会失败；快照 JSON 行里的方括号写法会被规整。部署源计划还把每个源 profile 自己的 `STATIC_IP`、`REALITY_PUBLIC` 算进该别名的身份，所以只出 CDN 节点的服务器（`CDN_ONLY`，节点里没有它的地址和公钥）仍占有自己的地址和公钥，不能与用途不同的服务器共用。这两个值只算当前这份配置里至少有一个节点的别名：不向该配置输出节点的源（例如共享计划用 `mac` 凭据身份，而该源的 `DEVICES` 只有 `iphone`）不占有任何服务器，不会造成冲突；多设备旧计划里每个设备的配置各自判断。CDN 主机名不取自设置，只取自已生成的 CDN 节点的 `server`，所以配置了却没有生成的 CDN（`CDN_ENABLE=true` 但没有 `CDN_WS_PATH`，或未启用）不占有主机名，两台服务器哪怕写了同一个 `CDN_HOSTNAME`，只要其中一台没有生成 CDN 节点就不冲突。这些值只用于比较，错误信息只写别名和用途，不输出地址、公钥或主机名。快照计划没有源设置，只按节点里的地址和公钥比较。测速衡量探测延迟，不代表带宽、流媒体解锁或业务可用性。未识别的 TWS 地址仍走敏感兜底。
+排除整台服务器依赖节点名为「服务器别名/协议」（如 `cstone/Reality`）：部署源生成的节点天然如此，导入的快照必须如此，否则生成失败并提示从汇总主配置文件重新导入。每个别名按一种用途（敏感、交易、独立社媒、仅手动或普通）隔离。社媒显式借用敏感别名时，仍按敏感服务器检查：用途不同的两个别名若共用同一服务器地址（含 CDN 主机名）或 Reality 公钥，生成失败并指出两个别名和用途；用途相同的两个普通别名可以共用同一台服务器。比较前先规整写法：主机名转小写并去掉一个末尾的根点（`Edge.Example.com.` 与 `edge.example.com` 是同一台）；IP 字面量（IPv4，或带或不带方括号的 IPv6）按标准压缩写法比较（`2001:DB8:0:0::1`、`[2001:db8::1]` 与 `2001:db8::1` 是同一台）；IPv4-mapped IPv6（`::ffff:203.0.113.20`、`::ffff:cb00:7114`、`0:0:0:0:0:ffff:203.0.113.20`，带不带方括号、大小写不限）按它携带的 IPv4 比较，与 `203.0.113.20` 是同一台；以下几种与该 IPv4 不是同一台：IPv4-compatible（`::203.0.113.20`）、NAT64（`64:ff9b::203.0.113.20`），以及带前导零的 IPv4 文本（`203.0.113.020`，Python 不认它是 IP，按主机名处理）；Reality 公钥按原文比较。边界：不做任何解析也不查询 DNS，主机名与它解析出的 IP、两个不同主机名指向同一台机器，都不会被当作同一台服务器，这类共用要在计划里自己避免。生成器节点里的 `server` 必须是不带括号的普通写法，带方括号的 IPv6 在 YAML 里是流序列，读不出，生成会失败；快照 JSON 行里的方括号写法会被规整。部署源计划还把每个源 profile 自己的 `STATIC_IP`、`REALITY_PUBLIC` 算进该别名的身份，所以只出 CDN 节点的服务器（`CDN_ONLY`，节点里没有它的地址和公钥）仍占有自己的地址和公钥，不能与用途不同的服务器共用。这两个值只算当前这份配置里至少有一个节点的别名：不向该配置输出节点的源（例如共享计划用 `mac` 凭据身份，而该源的 `DEVICES` 只有 `iphone`）不占有任何服务器，不会造成冲突；多设备旧计划里每个设备的配置各自判断。CDN 主机名不取自设置，只取自已生成的 CDN 节点的 `server`，所以配置了却没有生成的 CDN（`CDN_ENABLE=true` 但没有 `CDN_WS_PATH`，或未启用）不占有主机名，两台服务器哪怕写了同一个 `CDN_HOSTNAME`，只要其中一台没有生成 CDN 节点就不冲突。这些值只用于比较，错误信息只写别名和用途，不输出地址、公钥或主机名。快照计划没有源设置，只按节点里的地址和公钥比较。测速衡量探测延迟，不代表带宽、流媒体解锁或业务可用性。未识别的 TWS 地址仍走敏感兜底。
 
 普通规则集在 `core/ordinary-rulesets.json` 按类别维护，少量补充在 `core/ordinary-services.json`；八层路由顺序由 `core/aggregate-rules.yaml.tmpl` 明确声明（交易域名在第 2 层之后单列一块），不引入全 Google、共享 CDN 或“非大陆即测速”的规则。已知敏感规则优先，国内白名单与广告规则也先于普通清单。新增静态域名若与 AI、Meta 或业务保护域名重叠，或试图放行共享云根域，生成会失败并保留旧成品；动态敏感规则集发生重叠时由顺序保证敏感优先。未知依赖留在敏感兜底，因此清单并不承诺完整覆盖每款应用。域名规则不能区分同域名中的业务用途，例如 Telegram AI 机器人也会跟随 Telegram 出口。
 
@@ -92,12 +92,12 @@ python3 aggregate.py render --profile routing
 | 敏感出口 | 仍只允许计划中的指定节点；使用 select 手动选择，不自动 fallback |
 | AI 优先规则 | 增补 Apple AI relay、Microsoft/Copilot 认证、X、Google AI 端点及 ChatGPT 实时连接依赖 |
 | Apple | AI/Siri 特例优先；基础服务组默认 DIRECT，可选普通海外或敏感服务；Private Relay 走普通海外 |
-| 国内与兜底 | 普通海外明确规则之后，`cn-ip` / `GEOIP,CN` 走国内组；最后 MATCH 普通海外 |
+| 国内与兜底 | 普通海外明确规则及 `geolocation-!cn` 之后，`cn-ip` / `GEOIP,CN` 走国内组，最后 MATCH 普通海外 |
 | DNS | AI 用 Cloudflare，敏感业务用 Quad9 与 DNS.SB 并行（任一家不可达时不拖慢解析），普通海外用 Google，Apple 基础服务/国内用国内解析器；按规则派生精确域名策略 |
 | 规则下载 | 所有 rule-provider 与 raw.githubusercontent.com 使用普通海外 |
 | Lightpanda | 10 条进程限定的私网拒绝规则仍置顶 |
 
-与默认严格主配置相比，daily 增加 46 条规则并替换 3 条出口，保留原有规则的相对顺序。实现入口为 `core/aggregate_daily.py` 与共用的 `core/aggregate-rules.yaml.tmpl`；普通服务域名仍来自原清单，没有第二份副本。更改清单时，生产基线哈希测试会提示评估路由差异，不应直接更新期望值来消除失败。
+daily 保留原有规则的相对顺序。共用规则在 `core/client_aggregate.py` 和 `core/aggregate-rules.yaml.tmpl`，daily 专属部分在 `core/aggregate_daily.py`。更改清单时，生产基线哈希测试会提示评估路由差异，不应直接更新期望值来消除失败。
 
 本机 routing 计划已迁移到共享 mac 凭据身份、开启 standalone 和 daily；源服务器配置、账号清单不变。此次仅 render Mihomo。已有 Stash 成品与 iCloud 文件未改写；未来显式 render Stash 会按共享计划生成共享文件名，不再生成两份设备文件，执行前应核对设备使用情况。
 
@@ -120,9 +120,11 @@ python3 aggregate.py render --profile routing
 
 交易服务器不进入「⚡ 自动测速」和 Google AI 选项。通过「🔧 手动选择」仍可明确选择它。未配置 `trading_proxy` 时，IBKR 和 TradingView 继续走普通海外。
 
-## 社媒专用服务器
+## 社媒出口
 
-已配置 `trading_proxy` 的主配置可额外设置 `"social_services": ["youtube", "telegram", "threads"]` 和 `"social_proxy": "socialsrv/HY2"`。`social_proxy` 必须是 `sources` 中独立于交易、敏感服务和 Google AI 的另一台服务器，并且写成 `<别名>/Reality` 或 `<别名>/HY2`（AnyTLS、CDN 不接受）。启用社媒却不写 `social_proxy`，或 `social_proxy` 与 `trading_proxy` 在同一服务器，都会停止生成：社媒不再与交易共用服务器，交易服务器只承载交易流量。旧的 `social_protocol`（让社媒留在交易服务器、只换协议）已移除；计划里出现它会报错，需要改为 `social_proxy` 指向社媒自己的服务器。
+已配置 `trading_proxy` 的主配置可额外设置 `"social_services": ["youtube", "telegram", "threads", "x"]` 和 `"social_proxy": "socialsrv/HY2"`。`social_proxy` 必须引用 `sources` 中已校验的 `<别名>/Reality` 或 `<别名>/HY2` 节点。交易、仅手动及显式指定的 Google AI 出口不能与社媒共用服务器。启用社媒却未指定 `social_proxy`、使用 AnyTLS 或 CDN、沿用旧 `social_protocol` 均会停止生成。
+
+独立社媒服务器退出时，可以让 `social_proxy` 明确引用 `sensitive` 中同一别名的已校验节点。若原服务器不再使用，同时从 `sources` 移除旧条目，保留 `sensitive`、`social_services` 和交易设置。社媒仍用自己的测速组，只测试借用服务器上的已校验 Reality 和 HY2，不改变敏感组、AI 组、普通测速池和该敏感服务器的单机输出。另设别名指向同一地址或公钥不能代替显式借用。两组会共享带宽和故障风险。恢复独立社媒时，只需加入新源、改回 `social_proxy` 并重新生成。
 
 两端会为所列服务生成唯一的社媒入口「💬 社媒」，选项为「💬 社媒·自动测速」（默认，在社媒服务器已校验的 Reality、HY2 之间 url-test）和「🔧 手动选择」（与交易等组共享全部节点）。YouTube Music 使用现有 YouTube 专用域名，Telegram 复用已有域名和公网网段，Threads 复用固定版本的专用规则集。
 
@@ -138,7 +140,7 @@ Threads 可单独选入本组。共享 Meta 资源、其他 AI、通用登录依
 
 ## 按主配置节点生成单服务器文件
 
-共享计划设置 `"standalone": true` 后，默认 render 同时生成主配置与符合条件的服务器独立文件，每份都有 Stash / Mihomo 两种格式。文件名的 routing 表示来自主配置，后缀是服务器名。交易、社媒和 `manual_only_sources` 服务器只出现在主配置里。
+共享计划设置 `"standalone": true` 后，默认 render 同时生成主配置与符合条件的服务器独立文件，每份都有 Stash / Mihomo 两种格式。文件名的 routing 表示来自主配置，后缀是服务器名。交易、独立社媒和 `manual_only_sources` 服务器只出现在主配置里。
 
 当前 `routing` 计划已暂停 GCloud，敏感组只保留 `cstone/Reality`，没有备用出口。两种客户端都只生成 `routing.yaml`、`routing-cstone.yaml` 和 `routing-lax.yaml`。上文含 GCloud 的示例仅说明计划写法。
 
@@ -223,12 +225,20 @@ python3 -m unittest discover -s tests -p 'test_aggregate*.py'
 
 交易和社媒的自动组只使用各自服务器上已校验的 Reality、HY2：交易固定为 Reality → HY2（`trading_proxy` 必须是 Reality），社媒从 `social_proxy` 指定的 Reality 或 HY2 开始，另一种协议在后。两台服务器不同，不能共用。设置 `trading_manual_alternatives: true` 后，这些服务器的 AnyTLS 也会出现在手动选择中（仅手动）。
 
-`test_aggregate_dedicated.py` 用只含占位名的合成服务器，对两个客户端检查：交易域名先于所有宽规则（局域网和私有地址的 DIRECT 规则除外；用一个小型首条命中求值器，配合假的国内规则集，核对 `www.interactivebrokers.hk`、`mcgw1.ibllc.com.cn` 等命中「📈 交易」，`evilibllc.com`、`ibllc.com.evil.cn` 等不命中）；进程规则恰好一条、正则只命中五个可执行文件；测速池成员精确且不含敏感、交易、社媒、手动专用或未校验节点；共用服务器的社媒与 `social_protocol` 被拒绝且不写文件；新增 AI 与社媒主机路由到预期的组；Google AI 跟随模式在 Stash 与 Mihomo 三种主策略下，`geminiweb-pa`、`alkalimakersuite-pa`、`waa-pa`、`people-pa` 的 `clients6.google.com` 主机首条命中 AI 组并带 AI 解析策略；`unmatched_overseas` 在三种主策略下的缺省、true、false 行为，以及写了却不是布尔值（null、字符串、数字、列表、对象）时停止生成；三种 Mihomo 主策略都带 agy 与 Antigravity 的进程规则并指向 AI 组，Stash 没有；含交易与社媒分组的主配置不能作为快照导入。`test_aggregate_equivalence.py` 用表格枚举等价类，每行期望值按本文规则手写，不调用被测代码计算：校验表（类型、`tls`、`skip-cert-verify`、两端指纹键、`client-fingerprint`、`reality-opts`、目标客户端的全部组合，快照 JSON 行与生成器文本两种写法必须一致）；经 `import_snapshot()` 与 `generate()` 的代表行（测速池成员、能否作敏感主备）；地址写法表（大小写、根点、空格、方括号、IPv6 压缩与展开、IPv4-mapped 及其不等价写法、仅前缀相同的不同主机），跨用途必须拒绝、同用途必须允许；源声明表（源是否向该配置输出节点、CDN 状态、共用的内容、同用途或不同用途）；生成器块重复键表。`test_aggregate_isolation.py` 另覆盖：快照 JSON 行与生成器文本两种节点形态，按目标客户端读取的指纹键（Mihomo `fingerprint`、Stash `server-cert-fingerprint`，写在另一端的键不算）和 VLESS 的 `tls` 判断是否已校验；生成器文本里写法有歧义的字段按未校验处理，`server` 或 `type` 读不出时不写文件；凭据里的 `\x41`、`\"`、`\\` 原样输出；无法识别的节点不写文件；不带服务器别名的快照节点名被拒绝；用途不同的服务器共用地址、CDN 主机名或 Reality 公钥被拒绝，大小写、末尾根点、IPv6 写法不同的同一台服务器也被识别，主机名与 IP、大小写不同的 Reality 公钥则不被当成同一台；仅 CDN 的源 profile 仍占有自己的地址和公钥；以及导入拒绝无法渲染的快照、含专用分组的主配置、会让「⚡ 自动测速」多出服务器的文件（仅手动服务器）和 Stash 无法换算的 HY2 带宽，都不留下 profile 目录，无「⚡ 自动测速」组的文件跳过比较后正常导入。真实 Mihomo（`MIHOMO_BIN`）另做 `-t` 配置检查。
+`test_aggregate_dedicated.py` 用只含占位名的合成服务器，对两个客户端检查：交易域名先于所有宽规则（局域网和私有地址的 DIRECT 规则除外；用一个小型首条命中求值器，配合假的国内规则集，核对 `www.interactivebrokers.hk`、`mcgw1.ibllc.com.cn` 等命中「📈 交易」，`evilibllc.com`、`ibllc.com.evil.cn` 等不命中）；进程规则恰好一条、正则只命中五个可执行文件；测速池成员精确且不含敏感、交易、社媒、手动专用或未校验节点；与交易共用服务器的社媒与 `social_protocol` 被拒绝且不写文件；新增 AI 与社媒主机路由到预期的组；Google AI 跟随模式在 Stash 与 Mihomo 三种主策略下，`geminiweb-pa`、`alkalimakersuite-pa`、`waa-pa`、`people-pa` 的 `clients6.google.com` 主机首条命中 AI 组并带 AI 解析策略；`unmatched_overseas` 在三种主策略下的缺省、true、false 行为，以及写了却不是布尔值（null、字符串、数字、列表、对象）时停止生成；三种 Mihomo 主策略都带 agy 与 Antigravity 的进程规则并指向 AI 组，Stash 没有；含交易与社媒分组的主配置不能作为快照导入。`test_aggregate_equivalence.py` 用表格枚举等价类，每行期望值按本文规则手写，不调用被测代码计算：校验表（类型、`tls`、`skip-cert-verify`、两端指纹键、`client-fingerprint`、`reality-opts`、目标客户端的全部组合，快照 JSON 行与生成器文本两种写法必须一致）；经 `import_snapshot()` 与 `generate()` 的代表行（测速池成员、能否作敏感主备）；地址写法表（大小写、根点、空格、方括号、IPv6 压缩与展开、IPv4-mapped 及其不等价写法、仅前缀相同的不同主机），跨用途必须拒绝、同用途必须允许；源声明表（源是否向该配置输出节点、CDN 状态、共用的内容、同用途或不同用途）；生成器块重复键表。`test_aggregate_isolation.py` 另覆盖：快照 JSON 行与生成器文本两种节点形态，按目标客户端读取的指纹键（Mihomo `fingerprint`、Stash `server-cert-fingerprint`，写在另一端的键不算）和 VLESS 的 `tls` 判断是否已校验；生成器文本里写法有歧义的字段按未校验处理，`server` 或 `type` 读不出时不写文件；凭据里的 `\x41`、`\"`、`\\` 原样输出；无法识别的节点不写文件；不带服务器别名的快照节点名被拒绝；用途不同的服务器共用地址、CDN 主机名或 Reality 公钥被拒绝，大小写、末尾根点、IPv6 写法不同的同一台服务器也被识别，主机名与 IP、大小写不同的 Reality 公钥则不被当成同一台；仅 CDN 的源 profile 仍占有自己的地址和公钥；以及导入拒绝无法渲染的快照、含专用分组的主配置、会让「⚡ 自动测速」多出服务器的文件（仅手动服务器）和 Stash 无法换算的 HY2 带宽，都不留下 profile 目录，无「⚡ 自动测速」组的文件跳过比较后正常导入。真实 Mihomo（`MIHOMO_BIN`）另做 `-t` 配置检查。
 
 ## Google AI 跟随敏感组
 
 设置 `"google_ai_follow_sensitive": true`（不能同时设置 `google_ai_select`、`stash_google_ai_proxy`、`mihomo_google_ai_exits`、`mihomo_agy_proxy`）后，两端不再生成「✨ Google AI」组，也不钉死具体节点。原先指向该组或固定节点的 Google AI 网页、登录、OAuth、Studio 后端、NotebookLM 与 Antigravity/agy 进程规则保持原位置和原域名，目标改为「🤖 AI / Meta 服务」，随「🛡 敏感服务」的选择变化；这些域名的解析也改用 AI 组的 DoH。不扩大到其他 Google 域名。Stash 使用静态规则（它没有进程匹配）。Mihomo 的 strict、daily、balanced 三种主策略都走同一条日常/balanced 的 Google AI 路径（`google_ai_rules` 加网页补充规则，保护的主机与 daily 相同，目标为「🤖 AI / Meta 服务」），所以 strict 的 Mihomo 也带 agy 与 Antigravity 的进程规则，不再只有静态主机规则。strict 本来就拒绝 `mihomo_google_ai_exits` 和 `mihomo_agy_proxy`，因此 strict 里只有跟随模式会走这条路径。四种渲染（Stash，Mihomo 的三种主策略）中，网页、登录、Studio 后端（`alkalimakersuite-pa`、`waa-pa`、`people-pa`、`geminiweb-pa` 的 `clients6.google.com` 主机）、NotebookLM 等主机都首条命中 AI 组并带对应的 AI 解析策略，与 `unmatched_overseas` 并用时这些后端也不会落到「🌐 普通海外」。
 
 ## 未匹配流量
+
+**Stash 主配置启用 `unmatched_overseas: true` 时，以及 Mihomo 主配置使用 daily 时**，以下规则共同生效。单服务器文件、Mihomo strict 和 balanced 沿用自己的策略。
+
+1. 在 `RULE-SET,ai` 后按 DNS 使用的同一类别 `GEOSITE,category-ai-!cn` 匹配 AI 组，覆盖域名型 MRS 无法保存的正则，例如 ChatGPT 的动态 Web PubSub 主机。更早的专用规则仍优先。
+2. `ads-lite` 加 `no-resolve`，保留域名拦截和已有目标 IP 的匹配。代价是仅有域名且不命中广告域名规则时，不再专门为广告 IP 段查 DNS，可能放过共用这些地址的广告。Telegram 清单内的域名和裸 IP 仍按原规则分流。清单外的域名即使最终解析到 Telegram 网段，后面的 `IP-CIDR,no-resolve` 也可能因尚无 IP 而跳过，改走普通海外。
+3. 国内白名单和明确的业务规则之后，已知海外域名按 `GEOSITE,geolocation-!cn` 走普通海外。其余连接依次检查 `cn-ip`、`GEOIP,CN`，命中走国内组，最后才用 MATCH。Stash 需加载新增的 `cn-ip` 规则集。未分类域名仍用原来的海外加密解析器，未收录的海外服务如果解析到国内地址，仍可能直连。
+
+更新时检查[规则集](https://stash.wiki/rules/rule-set)和 [GeoSite、GeoIP 数据库](https://stash.wiki/rules/rule-types)是否可用。规则集和数据库版本不同，命中结果可能不同。若出现敏感服务走错出口，先恢复上一份配置，再核对 DNS、规则命中和选中的节点。
 
 默认（不写 `unmatched_overseas`）时各策略保持自己的兜底：Stash 和 Mihomo strict 的 MATCH 是「🛡 敏感服务」，Mihomo daily/balanced 是「🌐 普通海外」。`unmatched_overseas` 一旦写了就必须是布尔值：`null`、字符串（如 `"true"`）、数字、列表和对象都会停止生成，不会被当作缺省。写 `"unmatched_overseas": true` 后，两端、所有主策略的 MATCH 都指向「🌐 普通海外」，不另建兜底组；单服务器文件不变。显式写 `false` 只在 strict 下有意义（与默认相同）；与 `mihomo_main_policy` 的 daily 或 balanced 并用会停止生成，因为这两种策略的未匹配流量固定走「🌐 普通海外」，不能被关闭。快照计划按同一方式处理。已知敏感、AI/Meta、国内白名单和专用业务规则仍在 MATCH 之前生效。

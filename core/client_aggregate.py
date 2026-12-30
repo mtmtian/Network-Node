@@ -71,8 +71,15 @@ def dedicated_pool(fields, first, target):
     return pool
 
 
+def dedicated_social_proxy(sensitive, social_proxy):
+    """A social pool borrowing a sensitive alias leaves that server in its original role."""
+    if social_proxy and server_alias(social_proxy) not in {server_alias(node) for node in sensitive}:
+        return social_proxy
+    return None
+
+
 def server_roles(sensitive, trading_proxy, social_proxy, manual_only_sources):
-    """One role per server alias; a server never holds two."""
+    """One isolation role per alias. Only pass dedicated servers for trading and social."""
     roles = {}
     for role, aliases in ((ROLE_SENSITIVE, map(server_alias, sensitive)),
                           (ROLE_TRADING, [server_alias(trading_proxy)] if trading_proxy else []),
@@ -262,10 +269,13 @@ def load_plan(root, profile):
             or len(set(sensitive)) != len(sensitive)):
         raise ValueError('sensitive 必须按优先顺序列出 source 别名/Reality 或 source 别名/CDN')
     if trading:
-        aliases = {n.split('/')[0] for n in (trading, social_proxy) if n}
-        ai_exits = [*sensitive, *(split or {}).values(), stash_proxy, agy_proxy]
-        if aliases - names or any(n and n.split('/')[0] in aliases for n in ai_exits):
-            raise ValueError('交易与社媒服务器必须独立于敏感服务和 Google AI')
+        aliases = {server_alias(n) for n in (trading, social_proxy) if n}
+        if aliases - names:
+            raise ValueError('交易与社媒服务器必须在 sources 中')
+        if server_alias(trading) in {server_alias(n) for n in sensitive}:
+            raise ValueError('交易服务器必须独立于敏感服务')
+        if any(n and server_alias(n) in aliases for n in (*(split or {}).values(), stash_proxy, agy_proxy)):
+            raise ValueError('交易与社媒服务器必须独立于 Google AI 指定出口')
     pinned = [*sensitive, *(split or {}).values(), stash_proxy, agy_proxy, trading, social_proxy]
     if set(manual_only) - names or any(n and n.partition('/')[0] in manual_only for n in pinned):
         raise ValueError('手动服务器必须存在，且不能用作指定出口')
@@ -362,11 +372,12 @@ def groups(nodes, sensitive, target, *, daily=False, google_default=None, tradin
     """
     fields = {name: parse_node(block) for name, block in {**(all_nodes or {}), **nodes}.items()}
     # Dedicated trading/social servers stay out of the shared auto and Google AI groups.
-    dedicated_aliases = {server_alias(p) for p in (trading_proxy, social_proxy) if p} | set(manual_only_sources)
+    social_server = dedicated_social_proxy(sensitive, social_proxy)
+    dedicated_aliases = {server_alias(p) for p in (trading_proxy, social_server) if p} | set(manual_only_sources)
     general_nodes = [name for name in nodes if server_alias(name) not in dedicated_aliases]
     # Servers kept for sensitive traffic never join the latency pool, whole; a standalone file has only its own server.
     reserved = set() if standalone else {server_alias(n) for n in sensitive}
-    auto = check_servers(fields, server_roles(sensitive, trading_proxy, social_proxy, manual_only_sources),
+    auto = check_servers(fields, server_roles(sensitive, trading_proxy, social_server, manual_only_sources),
                          general_nodes, sensitive, reserved, target, daily=daily, claims=claims)
     selections = [(AI, [SENSITIVE])]
     dedicated = []
@@ -493,11 +504,11 @@ def compose(profile, device, target, nodes, sensitive, *, main_policy='strict', 
                                       for d in ('bbc', 'bloomberg', 'hbo', 'playstation', 'xbox')),
         ORDINARY_LOCAL_RULES='', TRADING_RULES='', ORDINARY_RULESET_RULES=ordinary_refs.rstrip())
     values.update(CAPTIVE_RULE='', OVERSEAS_DNS_RULES='', ADDITIONAL_AI_RULES='', APPLE_TIME_RULE='',
-                  SIRI_RULE='', RELAY_RULES='', APPLE_RULES='', CN_IP_RULES='',
+                  SIRI_RULE='', RELAY_RULES='', APPLE_RULES='', CN_IP_RULES='', AI_CATEGORY_RULE='', ADS_OPTIONS='',
                   TRADING_APP_RULES=trading_app_rules(target, device, TRADING) if trading_proxy else '',
                   DOWNLOAD_POLICY=SENSITIVE, RELAY_POLICY=SENSITIVE, FINAL_POLICY=SENSITIVE)
     if daily:
-        values.update(daily_sections(AI, SENSITIVE, OVERSEAS, APPLE, CN,
+        values.update(daily_sections(AI, SENSITIVE, OVERSEAS, APPLE,
                                      x_proxy=SOCIAL if 'x' in social_services else None))
         if google_proxy is None:
             values['ADDITIONAL_AI_RULES'] = google_ai_rules(AI) + '\n' + values['ADDITIONAL_AI_RULES']
@@ -505,6 +516,14 @@ def compose(profile, device, target, nodes, sensitive, *, main_policy='strict', 
         values.update(balanced_sections(AI, OVERSEAS))
     if unmatched_overseas:
         values['FINAL_POLICY'] = OVERSEAS
+    if daily or (target == 'stash' and unmatched_overseas):
+        # Mirror the DNS category: domain-only MRS omits regex entries. Do not
+        # let the mixed ad list resolve hosts before the overseas domain rules.
+        values.update(
+            AI_CATEGORY_RULE=f'  - GEOSITE,category-ai-!cn,{AI}\n',
+            ADS_OPTIONS=',no-resolve',
+            CN_IP_RULES=(f'  - GEOSITE,geolocation-!cn,{OVERSEAS}\n'
+                         f'  - RULE-SET,cn-ip,{CN}\n  - GEOIP,CN,{CN}\n'))
     if mihomo_google and google_proxy is not None:
         web_exit = GOOGLE_AI if google_default else google_proxy
         cli_exit = None
@@ -632,7 +651,8 @@ def generate(root, profile, *, target=None, check=False, publish_to=None):
                     if trading not in available:
                         raise ValueError('指定的交易节点不在主配置中')
                     social_proxy = plan['social_proxy']
-                    prefixes = tuple(dict.fromkeys(n.split('/', 1)[0] + '/' for n in (trading, social_proxy) if n))
+                    social_server = dedicated_social_proxy(plan['sensitive'], social_proxy)
+                    prefixes = tuple(server_alias(n) + '/' for n in (trading, social_server) if n)
                     general_nodes = {name: block for name, block in available.items()
                                      if not name.startswith(prefixes)}
                     selected = {trading: available[trading]}

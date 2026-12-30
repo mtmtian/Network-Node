@@ -101,6 +101,7 @@ class AggregateRuntimeTest(unittest.TestCase):
             node.clear()
             node.update(name=name, type='http', server='127.0.0.1',
                         port=primary_port if name.startswith('cstone/') else backup_port)
+        dynamic_ai = 'chatgpt-async-webps-prod-demo-9.webpubsub.azure.com'
         for name, provider in data['rule-providers'].items():
             if name.startswith('ordinary-'):
                 service = name.removeprefix('ordinary-')
@@ -146,14 +147,23 @@ class AggregateRuntimeTest(unittest.TestCase):
                                         'gspe35-ssl.ls.apple.com', 'cdn-cn1.apple-mapkit.com'],
                            'icloud-private-relay': ['mask.icloud.com']}.get(name, domains)
             path = root / f'{name}.yaml'
-            path.write_text(fixtures.yaml.safe_dump({'payload': ['DOMAIN-SUFFIX,' + d for d in domains]}))
+            entries = ['DOMAIN-SUFFIX,' + d for d in domains]
+            if policy == 'daily':
+                if name == 'cn':
+                    entries.append('DOMAIN,' + dynamic_ai)
+                if name == 'ads-lite':
+                    entries.extend(['DOMAIN,' + dynamic_ai, 'IP-CIDR,203.0.113.77/32'])
+            path.write_text(fixtures.yaml.safe_dump({'payload': entries}))
             provider.clear()
             provider.update(type='file', behavior='classical', format='yaml', path=str(path))
         # DNS/origin connectivity is outside this boundary. NXDOMAIN makes
         # DIRECT attempts observable without contacting any public origin.
+        queries = []
+
         class DNS(socketserver.BaseRequestHandler):
             def handle(self):
                 packet, sock = self.request
+                queries.append(packet[12:])
                 response = packet[:2] + b'\x81\x83' + packet[4:6] + b'\x00\x00' * 3 + packet[12:]
                 sock.sendto(response, self.client_address)
         dns = socketserver.ThreadingUDPServer(('127.0.0.1', 0), DNS)
@@ -190,6 +200,11 @@ class AggregateRuntimeTest(unittest.TestCase):
                         'mask.icloud.com', 'p01-contacts.icloud.com',
                         'apps.apple.com', 'swcdn.apple.com', 'gspe35-ssl.ls.apple.com',
                         'cdn-cn1.apple-mapkit.com']
+        if policy == 'daily':
+            domains += [dynamic_ai, 'www.iana.org', 'banner.ads.test', '203.0.113.77']
+            # A missed IP block must hit a loopback proxy even in the MATCH,DIRECT
+            # negative control. A 200 from that proxy fails the block assertion.
+            data['rules'].insert(-1, 'IP-CIDR,203.0.113.77/32,🌐 普通海外,no-resolve')
         data['dns']['use-system-hosts'] = False
         data['dns']['listen'] = '127.0.0.1:0'
         for key in ('default-nameserver', 'nameserver', 'proxy-server-nameserver'):
@@ -310,6 +325,14 @@ class AggregateRuntimeTest(unittest.TestCase):
             expected['p01-contacts.icloud.com'] = (502, '')
             expected.update({host: (502, '') for host in (
                 'apps.apple.com', 'swcdn.apple.com', 'gspe35-ssl.ls.apple.com', 'cdn-cn1.apple-mapkit.com')})
+        if policy == 'daily':
+            expected.update({'www.iana.org': (200, 'BACKUP'), 'banner.ads.test': (502, ''),
+                             '203.0.113.77': (502, '')})
+            for host in ('banner.ads.test', '203.0.113.77'):
+                self.assertIn(f'{host}:{direct_port} match RuleSet(ads-lite)', runtime_logs[0])
+            self.assertIn(f'{dynamic_ai}:{direct_port} match GeoSite(category-ai-!cn)', runtime_logs[0])
+            self.assertTrue(any(q.startswith(b'\x05baidu\x03com\x00') for q in queries))
+            self.assertFalse(any(q.startswith(b'\x03www\x04iana\x03org\x00') for q in queries))
         self.assertEqual(result, expected, '\n'.join(runtime_logs))
         self.assertIn('dial 🇨🇳 国内流量 (match RuleSet/cn)', runtime_logs[0])
         self.assertIn('dial 🇨🇳 国内流量 (match RuleSet/apple-cn)', runtime_logs[0])

@@ -38,11 +38,13 @@ class AggregateDailyTest(unittest.TestCase):
                 self.assertEqual(before[name], after[name], name)
         main = after['mihomo/routing.yaml']
         self.assertEqual(main['proxies'], before['mihomo/routing.yaml']['proxies'])
-        # 429 captured rules + 7 Google web pins + 7 IBKR hosts + 11 AI hosts + 5 YouTube/Telegram hosts.
+        # The two GeoSite categories complement the domain-only rule sets.
+        categories = {'GEOSITE,category-ai-!cn,🤖 AI / Meta 服务',
+                      'GEOSITE,geolocation-!cn,🌐 普通海外'}
         self.assertEqual(len(main['rules']), 429 + len(fixtures.GOOGLE_WEB_NEW_RULES)
                          + len(fixtures.NEW_TRADING_RULES) + len(fixtures.NEW_AI_RULES)
-                         + len(fixtures.NEW_SOCIAL_RULES))
-        self.assertEqual(len(main['rules']), 459)
+                         + len(fixtures.NEW_SOCIAL_RULES) + len(categories))
+        self.assertEqual(len(main['rules']), 461)
         self.assertEqual(sum('lightpanda' in rule for rule in main['rules']), 10)
         self.assertEqual(main['rules'][-3:], ['RULE-SET,cn-ip,🇨🇳 国内流量',
                                              'GEOIP,CN,🇨🇳 国内流量', 'MATCH,🌐 普通海外'])
@@ -98,9 +100,15 @@ class AggregateDailyTest(unittest.TestCase):
         self.assertLess(first, rule_order.index('RULE-SET,cn,🇨🇳 国内流量'))
         ai_rules = {f'{match},🤖 AI / Meta 服务' for match in fixtures.NEW_AI_RULES}
         social_rules = {f'{match},🌐 普通海外' for match in fixtures.NEW_SOCIAL_RULES}
-        added_rules |= ai_rules | social_rules
+        for rule in categories:
+            self.assertEqual(rule_order.count(rule), 1)
+        added_rules |= ai_rules | social_rules | categories
         moved = [rule for rule in trading_rules if rule not in new_trading]
         rest = [rule for rule in rule_order if rule not in added_rules | set(trading_rules)]
+        # Reverse exactly the approved ad-list option for the historical digest.
+        ads = 'RULE-SET,ads-lite,🛑 屏蔽流量'
+        self.assertEqual(rest.count(ads + ',no-resolve'), 1)
+        rest[rest.index(ads + ',no-resolve')] = ads
         restore = rest.index('DOMAIN,audio-ak-spotify-com.akamaized.net,🌐 普通海外')
         added_dns |= {('+.' if kind == 'DOMAIN-SUFFIX' else '') + host
                       for kind, host in (rule.split(',')[:2] for rule in ai_rules)}
