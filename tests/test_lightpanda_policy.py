@@ -70,7 +70,6 @@ class LightpandaPolicyTest(unittest.TestCase):
 
     def test_aggregate_and_standalone_only_protect_mihomo(self):
         # Given both clients and standalone children, all Mihomo files are protected.
-        self.fixture.shared_plan()
         self.fixture.plan['standalone'] = True
         self.fixture.save_plan()
         self.assertEqual(self.fixture.generate(), 0)

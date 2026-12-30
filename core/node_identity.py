@@ -1,12 +1,7 @@
 """Decide from a node's parsed fields whether its server is verified and whose server it is.
 
-A node reaches the aggregate composer in one of two shapes: the generator block
-(`  - name: "..."`, then four-space keys) or the one-line JSON of a private snapshot
-(`  - {...}`). Both are reduced to the same field dict, so verification and identity
-never depend on how the node was quoted. From a generator block only the fields those two
-decisions read are decoded; every other line is shape-checked and left exactly as written.
-Anything not positively verified fails closed, and error text names no address, key or other
-node content.
+Decode only the generator fields used for verification and identity; leave
+all credential text untouched. Reject unknown shapes without logging node data.
 """
 import ipaddress
 import json
@@ -16,8 +11,7 @@ from settings import NAME
 
 ROLE_SENSITIVE, ROLE_TRADING, ROLE_SOCIAL, ROLE_MANUAL_ONLY, ROLE_ORDINARY = '敏感服务', '交易', '社媒', '仅手动', '普通'
 SHAPE_ERROR = '节点格式无法识别，已停止（未显示内容）'
-NAMING_ERROR = ('快照节点名称必须是「服务器别名/协议」，才能把敏感服务器的所有协议排除在 ⚡ 自动测速之外；'
-                '请从汇总主配置文件重新导入（未显示内容）')
+NAMING_ERROR = '节点名称必须是「服务器别名/协议」（未显示内容）'
 NAME_LINE = re.compile(r' {2}- name: "(?:[^"\\]|\\.)*"')
 KEY_LINE = re.compile(r'( {4}| {6})([A-Za-z][A-Za-z0-9_-]*):(?: +(.*))?')
 NESTED_LINE = re.compile(r' {6,}\S.*')
@@ -56,8 +50,9 @@ def _decode(text, flag):
     return text if PLAIN_WORD.fullmatch(text) and not NOT_TEXT.fullmatch(text) else UNREADABLE
 
 
-def _generator_fields(lines):
+def parse_node(block):
     """Check the block's shape; decode only READ_FIELDS and the `reality-opts` public key."""
+    lines = [line.rstrip() for line in block.rstrip('\n').split('\n')]
     if not NAME_LINE.fullmatch(lines[0]):
         raise ValueError(SHAPE_ERROR)
     # `name` is already taken by the first line; a second one would leave a group naming a node that is not there.
@@ -82,37 +77,9 @@ def _generator_fields(lines):
                 fields[REALITY_OPTS][PUBLIC_KEY] = _decode(key[3], False)
         elif not (header and NESTED_LINE.fullmatch(line)):
             raise ValueError(SHAPE_ERROR)
+    if not _nonempty(fields.get('server')) or not _nonempty(fields.get('type')):
+        raise ValueError(SHAPE_ERROR)
     return fields
-
-
-def _unique_keys(pairs):
-    if len({key for key, _ in pairs}) != len(pairs):
-        raise ValueError(SHAPE_ERROR)
-    return dict(pairs)
-
-
-def node_fields(node):
-    """Check the fields every consumer reads; return the same dict."""
-    opts = node.get(REALITY_OPTS)
-    if (not _nonempty(node.get('server')) or not _nonempty(node.get('type'))
-            or (opts is not None and not isinstance(opts, dict))):
-        raise ValueError(SHAPE_ERROR)
-    return node
-
-
-def parse_node(block):
-    """Fields of one rendered node, from either shape; any other shape raises ValueError."""
-    try:
-        lines = [line.rstrip() for line in block.rstrip('\n').split('\n')]
-        if lines[0].startswith('  - {'):
-            node = json.loads(block.rstrip('\n')[4:], object_pairs_hook=_unique_keys)
-            if len(lines) != 1 or not isinstance(node, dict):
-                raise ValueError(SHAPE_ERROR)
-        else:
-            node = _generator_fields(lines)
-        return node_fields(node)
-    except (ValueError, AttributeError):
-        raise ValueError(SHAPE_ERROR) from None
 
 
 def node_verified(node, target):
@@ -171,11 +138,7 @@ def node_identity(node):
 
 
 def source_identity(settings):
-    """What a source profile's own settings say about its server beyond its nodes: STATIC_IP and REALITY_PUBLIC.
-
-    A CDN host name is never claimed from settings: a generated CDN node already carries it as its `server`,
-    and a CDN that is configured but not generated (no WS path) or disabled belongs to no node.
-    """
+    """A source's configured address and Reality key may identify a shared server."""
     return _identity(settings.get('STATIC_IP'), settings.get('REALITY_PUBLIC'))
 
 
@@ -219,7 +182,7 @@ def check_servers(fields, roles, general_nodes, sensitive, excluded_aliases, tar
     """
     check_roles(fields, roles, claims)
     pool = [name for name in general_nodes
-            if server_alias(name) not in excluded_aliases and not name.endswith('/Reality-WARP')
+            if server_alias(name) not in excluded_aliases
             and node_verified(fields[name], target)]
     if not pool:
         raise ValueError('⚡ 自动测速没有可用节点：需要至少一台非敏感、非交易、非社媒、非手动专用服务器上已校验证书的节点')

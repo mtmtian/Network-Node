@@ -4,19 +4,22 @@
 
 ## 一句话定位
 
-这是一个“共享代理核心 + 多 provider 入口 + 每台服务器独立 profile”的自托管节点部署仓库。
+这是一个“共享代理核心 + VPS 部署入口 + 每台服务器独立 profile”的自托管节点部署仓库。
 
-- 共享核心负责协议、密钥、服务端配置、Cloudflare 可选出口和 Stash-first/Mihomo-compatible YAML 生成。
-- provider 只负责服务器生命周期、连接方式和防火墙。
+- 共享核心负责协议、密钥、服务端配置和 Stash-first/Mihomo-compatible YAML 生成。
+- provider 只负责服务器连接、加固和防火墙。
 - profile 负责把某一台服务器的地址、密钥、SSH 私钥和客户端状态隔离开。
 
 ## 目录职责
 
 ```text
-deploy-gcp.sh / deploy-vps.sh  用户入口
-deploy.sh                      旧 GCP 入口兼容别名
-core/                          共享部署核心
-providers/                     GCP / 通用 VPS 生命周期适配器
+deploy-vps.sh                  部署入口
+node.py                        单个 profile 的本地校验与 YAML 生成
+aggregate.py                   多服务器汇总与 Stash 发布
+subscription.py                私有 Mihomo 订阅发布
+core/                          共享部署与客户端生成核心
+providers/                     通用 VPS 适配器
+cloud/subscription/            私有订阅 Worker
 config/                        不含密钥的默认配置模板
 profiles/<profile>/            本地敏感状态，不提交
 clash-configs/                 生成的客户端 YAML，不提交
@@ -29,19 +32,19 @@ docs/                          架构、排障和运维说明
 | 文件 | 责任 |
 |---|---|
 | `common.sh` | profile 路径、配置/密钥加载、密钥写入和日志辅助函数 |
-| `secrets.sh` | 本地生成或复用端口、UUID、密码和可选 CDN 凭据 |
+| `secrets.sh` | 本地生成或复用端口、UUID 和密码 |
 | `deploy.sh` | 编排共享部署流程，调用 provider 和客户端生成器 |
-| `cloudflare.sh` | 创建/复用 Tunnel、配置 Ingress、写入 CNAME 和连接 Token |
-| `setup-server.sh` | 在远端安装 Xray、Hysteria2、AnyTLS、cloudflared 和 systemd 服务 |
+| `setup-server.sh` | 在远端安装 Xray、Hysteria2、AnyTLS 和 systemd 服务 |
 | `download.sh` | 下载、SHA256 校验、缓存和二进制替换 |
-| `gen-clash.py` | 每设备生成指定 Stash/Mihomo 目标的节点配置 |
+| `gen-clash.py` | 用一个共享身份生成 Stash/Mihomo 单服务器配置 |
+| `client_aggregate.py` | 汇总多个源 profile，生成主配置和可选的单服务器文件 |
 | `settings.py` | 统一字面值解析、校验和 SSH 连接设置保存 |
 | `client.yaml.tmpl` / `client_policy.py` | 共享规则、严格/日常分流与客户端字段差异 |
 | `client_output.py` | 精确输出归属、写入锁与文件替换 |
 
 ## 部署路径
 
-### CStoneCloud / 已有 Debian/Ubuntu VPS（当前主路径）
+### CStoneCloud / 已有 Debian/Ubuntu VPS
 
 ```bash
 ./deploy-vps.sh --profile cstone-next --host <VPS_PUBLIC_IP> \
@@ -51,24 +54,18 @@ docs/                          架构、排障和运维说明
 
 优先在商家面板绑定 SSH 公钥；只有面板注入失败时才加 `--install-key`。VPS 适配器负责可选的交互式公钥安装、远端 readiness、创建 `mt` 管理员、UFW 和文件上传。每台 VPS 必须使用唯一 profile，避免误读另一台服务器的状态。迁移时只复制旧 profile 的非密钥 `deploy.conf`，不会复制凭据或客户端 YAML；新 profile 会将 `CLIENT_FILE_PREFIX` 重置为自己的名称，避免覆盖旧节点配置。
 
-### GCP（当前未使用）
-
-`deploy-gcp.sh` → `providers/gcp.sh` → `providers/gcp-provision.sh` → `core/deploy.sh`
-
-GCP adapter 暂时保留，负责项目预检、静态 IP、VM、防火墙和 IAP SSH；它不属于当前 cstone 运行路径。
+曾用过 CDN Tunnel、WARP 或 GCP 托管的机器，重跑前先[核对旧服务](vps-migration.md#check-retired-services-before-deploying)。
 
 ## 一次部署的实际顺序
 
 ```text
-入口脚本
+入口脚本：校验已有 profile 或复制来源的本地配置
   ↓
-provider 预检与读取 profile
+provider 预检与读取连接设置
   ↓
-已有 VPS：只读检查 OS、架构、权限与 systemd
+只读检查 OS、架构、权限、systemd 与旧服务标记
   ↓
-生成/复用本地凭据
-  ↓
-CDN_ENABLE=true 时：先完成 Cloudflare API / Tunnel / DNS
+创建/读取 profile，生成/复用本地凭据
   ↓
 连接并加固服务器，配置 UFW
   ↓
@@ -76,32 +73,25 @@ CDN_ENABLE=true 时：先完成 Cloudflare API / Tunnel / DNS
   ↓
 安装并重启服务，回收 Reality 公钥
   ↓
-按设备生成 <profile>-<device>.yaml
+生成 stash/<profile>.yaml 与 mihomo/<profile>.yaml
 ```
 
-Cloudflare 阶段在服务器修改之前执行。这样 Token、权限或 DNS 配置错误会在本地提前停止，不会先改防火墙再失败。
+使用 `--install-key` 时，公钥安装发生在预检阶段，早于只读检查。
 
 新机迁移与回滚见 [VPS 迁移运行手册](vps-migration.md)，Xray、Hysteria2、AnyTLS 和 systemd 的保留/退出条件见 [协议栈评估](protocol-stack.md)。
 
 ## 节点和流量关系
 
-默认部署会生成三条直连节点，开启 CDN 后增加一条 CDN 节点：
+每个 profile 生成三条直连节点：
 
 ```text
 US-Reality  ───────────────→ VPS IP:443
-US-Reality-WARP ───────────→ VPS IP:WARP_REALITY_PORT → WARP → 互联网（可选，手动节点）
 US-HY2      ───────────────→ VPS IP:随机 UDP 端口
 US-AnyTLS   ───────────────→ VPS IP:随机 TCP 端口
-US-CDN      → cdn.example.com → Cloudflare → Tunnel → VPS localhost:8080
 ```
 
-- 只有 `US-CDN` 使用域名和 Cloudflare Tunnel。
-- `US-Reality-WARP` 直连 VPS，但仅该节点的 Xray 出站经过 WARP；它不隐藏 VPS 入口，只保留为手动可选节点，不加入自动测速或自动故障切换。
-- `CDN_ONLY=false` 时，直连节点继续保留，适合先灰度验证 CDN。
-- `CDN_ONLY=true` 时，服务端关闭 Reality/Hysteria2/AnyTLS 直连入口，只保留 Cloudflare WS；切换前必须重新生成并导入 YAML。
-- `WARP_ENABLE=true` 与 `CDN_ONLY=true` 互斥。
 - 默认 `AI_STRICT_MODE=false`、`PRIVACY_MODE=false`：普通国内流量直连，AI 核心服务及其已知依赖固定 AI 组。AI 规则先于广告和国内域名/IP 规则，未匹配的其他流量默认代理。
-- AI 组按 Reality → CDN（启用时）切换，共享 Xray IPv4 出口。普通海外流量可使用 HY2/AnyTLS 故障切换，WARP 仅供手动选择。Apple 基础服务与 Spotify 保留原直连策略。
+- AI 组只使用 Reality 和 Xray IPv4 出口。普通海外流量可使用 HY2/AnyTLS 故障切换。Apple 基础服务与 Spotify 保留原直连策略。
 - `PRIVACY_MODE` 决定国内组首次选择；国内 DoH 解析器 IP 显式关联国内组，DNS 连接随该组选择，默认直连。其他业务 DNS 固定走 AI 组；节点域名独立加密解析。
 - 静态内网规则先于 NTP/STUN；既有 AI 监控、认证依赖保护保留，并补充 OpenAI 官方网络白名单。未知第三方请求无法可靠归因到具体页面，漏网依赖需要补精确规则。
 - `AI_STRICT_MODE=true` 仅为可选的全公网 AI 路由：国内也代理，只保留 AI/广告两个策略组及两个动态规则集，AI 线路不可用时公网业务失败。日常使用保持 false。
@@ -113,7 +103,7 @@ US-CDN      → cdn.example.com → Cloudflare → Tunnel → VPS localhost:8080
 ```text
 profiles/<profile>/
 ├── deploy.conf       # 本机部署参数
-├── .secrets.env      # 工具自动管理的端口、UUID、密码、Token
+├── .secrets.env      # 工具自动管理的端口、UUID、密码
 ├── connection.conf   # SSH 连接参数，无需每次重填
 └── ssh/              # 本机 SSH 私钥
 ```
@@ -122,7 +112,7 @@ profiles/<profile>/
 
 公共代码只应依赖环境变量和 profile 状态，不要把某台服务器的 IP、域名、Token 或 SSH 文件写进 `core/`、`providers/`、`README.md` 或测试样例。
 
-客户端文件默认使用 `<profile>-<device>.yaml` 命名，`CLIENT_FILE_PREFIX` 可指定独立前缀。设备 ID 只支持 1-64 位字母、数字、下划线；前缀还可包含点和连字符。生成器验证全部设备后写入，以精确归属清单清理已登记且未手工修改的旧文件；不会用短前缀通配符删除长前缀 profile 的输出。未知旧文件保留。
+客户端文件默认命名为 `stash/<profile>.yaml` 和 `mihomo/<profile>.yaml`，`CLIENT_FILE_PREFIX` 可指定独立前缀。设备 ID 只支持 1-64 位字母、数字、下划线；前缀还可包含点和连字符。生成器验证所选目标后写入，以精确归属清单清理已登记且未手工修改的旧文件；不会用短前缀通配符删除长前缀 profile 的输出。未知旧文件保留。
 
 密码不需要记忆。`python3 node.py status --profile <profile>` 只显示存储位置。移除设备并部署会自动轮换 profile 共享的 AnyTLS 密码，删除移除设备的其他凭据；剩余设备需重新导入新 YAML。仅 `render` 不触发轮换或服务器撤销。
 
@@ -153,20 +143,14 @@ python3 node.py render --profile <profile>
 python3 node.py check --profile <profile>
 ```
 
-### 启用 CDN
+### 汇总多台服务器
 
-1. 域名托管到 Cloudflare。
-2. 在 `profiles/<profile>/.secrets.env` 写入最小权限 `CF_API_TOKEN`。
-3. 在 `profiles/<profile>/deploy.conf` 设置 `CDN_ENABLE=true`、`CDN_ONLY=false`、`CDN_HOSTNAME` 和 `CDN_TUNNEL_NAME`。
-4. 重跑对应部署入口。
-5. 导入新 YAML，先测试 `US-CDN`，确认后再考虑 CDN-only。
-
-脚本会自动创建/复用 Tunnel、配置 CNAME、生成连接 Token 和客户端节点，不需要手动填写 Tunnel CNAME 目标。
+计划写法、生成和发布见[双客户端汇总](aggregate-routing.md)。旧的快照或按设备计划需先[迁移](aggregate-routing.md#旧计划迁移)。
 
 ## 修改时的判断规则
 
 - 协议、systemd、服务端入站：改 `core/`。
-- GCP/VPS 登录、服务器创建、UFW、文件传输：改 `providers/`。
+- VPS 登录、加固、UFW、文件传输：改 `providers/`。
 - 默认参数：改 `config/deploy.conf.example`。
 - 用户操作路径和故障处理：改 `README.md` 或 `docs/`。
 - 新增或修复行为：先补 `tests/`，再改实现。
@@ -177,7 +161,7 @@ python3 node.py check --profile <profile>
 
 ```bash
 python3 -m unittest discover -s tests -p 'test_*.py' -v
-for script in deploy.sh deploy-gcp.sh deploy-vps.sh core/*.sh providers/*.sh; do
+for script in deploy-vps.sh core/*.sh providers/*.sh; do
   bash -n "$script" || exit
 done
 git diff --check

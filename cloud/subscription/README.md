@@ -16,7 +16,7 @@ python3 subscription.py import --profile routing
 
 `import` 从钥匙串读取令牌，通过标准输入调用 macOS URL handler，使用 `clash-verge://install-config?url=...`。通用 `clash://` 可能被其他客户端注册，因此这里明确指定 Verge。copy-link 每次复制一个链接；日常仅需主配置。系统接受 URL 请求不等于客户端下载成功，必要时使用 copy-link 手动粘贴。已有同一订阅时无需重复导入。调用后客户端可能直接添加订阅；若客户端尚无当前配置，还可能选中它。工具不会主动开启 TUN 或系统代理。未执行导入前不能宣称客户端已经导入或运行通过。
 
-当前 `routing` 计划已暂停 GCloud。更新主订阅不会撤销已发布的 `routing-gcloud` 独立订阅，旧链接仍可读取。
+服务器移出汇总计划后，更新主订阅不会撤销它已发布的独立订阅。例如 `routing-gcloud` 的旧链接仍可读取；确认无人使用后，需人工删除对应的 KV 对象。
 
 共享计划开启 `standalone` 后，render/check 同时处理主配置和当前单 VPS 文件。单独发布时显式指定服务器，例如 `python3 subscription.py publish --profile routing --server cstone`。copy-link/import/verify 同样接受 `--server`。详见[单服务器输出](../../docs/aggregate-routing.md#按主配置节点生成单服务器文件)。
 

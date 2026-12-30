@@ -18,10 +18,7 @@ yaml = fixtures.yaml
 CLIENTS = dedicated.CLIENTS
 PIN = isolation.PIN
 UUID = isolation.UUID
-ABSENT = object()
 SHAPE_ERROR = '节点格式无法识别'
-SENSITIVE_ERROR = '敏感服务主备节点必须已校验服务器证书'
-CONTRACT_ERROR = '不符合导入契约'
 
 
 # ----------------------------------------------------------------------------- 1. verification, unit level
@@ -33,13 +30,6 @@ PINS = ('absent', 'set', 'empty')
 HELLO = ('absent', 'chrome')
 REALITY = ('absent', 'empty-block', 'blank-key', 'key')
 TARGETS = ('stash', 'mihomo')
-
-# How a snapshot JSON line holds each value.
-JSON_TLS = {'absent': ABSENT, 'true': True, 'false': False, 'text': 'true'}
-JSON_SKIP = {'absent': ABSENT, 'false': False, 'true': True, 'null': None, 'text-false': 'false', 'zero': 0}
-JSON_PIN = {'absent': ABSENT, 'set': PIN, 'empty': ''}
-JSON_HELLO = {'absent': ABSENT, 'chrome': 'chrome'}
-JSON_REALITY = {'absent': ABSENT, 'empty-block': {}, 'blank-key': {'public-key': ''}, 'key': {'public-key': 'placeholder-key'}}
 
 # How the generator writes each value: the alternatives it may use, each a tuple of lines.
 # Every value has a generator spelling, so nothing is skipped for that shape; null has two (the word, or no value at all).
@@ -61,16 +51,6 @@ def verification_rows():
     names = ('type', 'tls', 'skip', 'stash_pin', 'mihomo_pin', 'hello', 'reality', 'target')
     for values in itertools.product(TYPES, TLS, SKIP, PINS, PINS, HELLO, REALITY, TARGETS):
         yield dict(zip(names, values))
-
-
-def json_node(row):
-    fields = {'name': 'cand/Reality', 'type': row['type'], 'server': '203.0.113.9', 'port': 443}
-    for key, table, dimension in (('tls', JSON_TLS, 'tls'), ('skip-cert-verify', JSON_SKIP, 'skip'),
-                                  ('server-cert-fingerprint', JSON_PIN, 'stash_pin'), ('fingerprint', JSON_PIN, 'mihomo_pin'),
-                                  ('client-fingerprint', JSON_HELLO, 'hello'), ('reality-opts', JSON_REALITY, 'reality')):
-        if table[row[dimension]] is not ABSENT:
-            fields[key] = table[row[dimension]]
-    return '  - ' + json.dumps(fields) + '\n'
 
 
 def generator_nodes(row):
@@ -124,143 +104,16 @@ class VerificationTableTest(unittest.TestCase):
         self.assertEqual(len(rows), EXPECTED_ROWS)
         self.assertEqual(sum(verified_by_spec(row) for row in rows), EXPECTED_VERIFIED_ROWS)
 
-    def test_table_1_every_row_in_both_shapes(self):
-        checked = {'json': 0, 'generator': 0}
+    def test_table_1_every_generator_spelling(self):
+        checked = 0
         for row in verification_rows():
             expected = verified_by_spec(row)
             with self.subTest(label(row)):
-                checked['json'] += 1
-                snapshot = node_identity.node_verified(node_identity.parse_node(json_node(row)), row['target'])
-                self.assertEqual(snapshot, expected, 'snapshot JSON line')
                 for text in generator_nodes(row):
-                    checked['generator'] += 1
+                    checked += 1
                     block = node_identity.node_verified(node_identity.parse_node(text), row['target'])
                     self.assertEqual(block, expected, f'generator block {text!r}')
-                    self.assertEqual(block, snapshot, 'the two shapes agree')
-        self.assertEqual(checked['json'], EXPECTED_ROWS)
-        # null has two generator spellings, everything else one: every row is also checked as a generator block.
-        self.assertEqual(checked['generator'], EXPECTED_ROWS + EXPECTED_ROWS // len(SKIP))
-
-
-# ----------------------------------------------------------------------------- 2. verification through the entry
-def candidate(**fields):
-    return {'name': 'cand/Reality', 'type': 'vless', 'server': '203.0.113.60', 'port': 443, 'uuid': UUID, 'network': 'tcp',
-            'tls': True, 'udp': True, 'flow': 'xtls-rprx-vision', 'servername': 'www.example.com', **fields}
-
-
-def key_block(key='placeholder-key-60'):
-    return {'reality-opts': {'public-key': key, 'short-id': '0123456789abcdef'}}
-
-
-def plain_vless(**fields):
-    return isolation.cdn('cand', 'cdn-cand.example.com', **fields)
-
-
-def plain_hy2(**fields):
-    return dict(isolation.hy2('cand', 60, **fields), name='cand/HY2')
-
-
-def plain_anytls(**fields):
-    return dict(isolation.anytls('cand', 60, **fields), name='cand/AnyTLS')
-
-
-def drop_none(node):
-    return {key: value for key, value in node.items() if value is not None}
-
-
-# (label, node, joins the auto pool in Stash, in Mihomo, sensitive fallback)
-# sensitive: 'accepted', 'unverified' (a VLESS some client cannot verify) or 'contract' (not a VLESS: never a fallback).
-# A snapshot stores one spelling, Mihomo's `fingerprint`; the import turns an HY2 pin in Stash's key into it.
-ENTRY_ROWS = (
-    ('VLESS Reality key, checking skipped', candidate(**{'skip-cert-verify': True}, **key_block()), True, True, 'accepted'),
-    ('VLESS Reality key, tls true, no certificate fields', candidate(**key_block()), True, True, 'accepted'),
-    ('VLESS plain, CA checked', plain_vless(), True, True, 'accepted'),
-    ('VLESS plain, skip + pin in the Mihomo key', plain_vless(**{'skip-cert-verify': True, 'fingerprint': PIN}), False, True, 'unverified'),
-    ('VLESS plain, skip + pin in the Stash key', plain_vless(**{'skip-cert-verify': True, 'server-cert-fingerprint': PIN}), True, False, 'unverified'),
-    ('HY2 checking on', plain_hy2(**{'skip-cert-verify': False}), True, True, 'contract'),
-    ('HY2 no checking field', plain_hy2(), True, True, 'contract'),
-    ('HY2 skip + pin in the Mihomo key', plain_hy2(**{'skip-cert-verify': True, 'fingerprint': PIN}), True, True, 'contract'),
-    ('HY2 skip + pin in the Stash key (import renames it)', plain_hy2(**{'skip-cert-verify': True, 'server-cert-fingerprint': PIN}), True, True, 'contract'),
-    ('HY2 checking on, leftover empty Reality block', plain_hy2(**{'skip-cert-verify': False, 'reality-opts': {}}), True, True, 'contract'),
-    ('AnyTLS checking on', plain_anytls(**{'skip-cert-verify': False}), True, True, 'contract'),
-    ('AnyTLS checking on, leftover Reality block without a key', plain_anytls(**{'skip-cert-verify': False, 'reality-opts': {'short-id': '00'}}), True, True, 'contract'),
-    ('AnyTLS skip + pin in the Mihomo key', plain_anytls(**{'skip-cert-verify': True, 'fingerprint': PIN}), False, True, 'contract'),
-    ('AnyTLS skip + pin in the Stash key', plain_anytls(**{'skip-cert-verify': True, 'server-cert-fingerprint': PIN}), True, False, 'contract'),
-    # V1: a leftover Reality key proves nothing outside VLESS with tls on
-    ('V1 VLESS tls false + leftover Reality key', candidate(tls=False, **key_block()), False, False, 'unverified'),
-    ('V1 VLESS tls missing + Reality key', drop_none(candidate(tls=None, **key_block())), False, False, 'unverified'),
-    ('V1 VLESS tls "true" text + Reality key', candidate(tls='true', **key_block()), False, False, 'unverified'),
-    ('V1 AnyTLS skip, no pin, leftover Reality key', plain_anytls(**{'skip-cert-verify': True}, **key_block()), False, False, 'contract'),
-    ('V1 HY2 skip, no pin, leftover Reality key', plain_hy2(**{'skip-cert-verify': True}, **key_block()), False, False, 'contract'),
-    ('VLESS Reality block without a key', candidate(**{'reality-opts': {'short-id': '00'}}), False, False, 'unverified'),
-    ('VLESS Reality block with a blank key, CA checked', candidate(**{'skip-cert-verify': False, 'reality-opts': {'public-key': ''}}), False, False, 'unverified'),
-    ('VLESS plain tls false, CA checked', plain_vless(tls=False), False, False, 'unverified'),
-    ('HY2 skip, only a uTLS hello', plain_hy2(**{'skip-cert-verify': True, 'client-fingerprint': 'chrome'}), False, False, 'contract'),
-    ('HY2 skip "false" text', plain_hy2(**{'skip-cert-verify': 'false'}), False, False, 'contract'),
-    ('HY2 skip null', plain_hy2(**{'skip-cert-verify': None}), False, False, 'contract'),
-    ('HY2 skip 0', plain_hy2(**{'skip-cert-verify': 0}), False, False, 'contract'),
-    ('HY2 skip + empty pin', plain_hy2(**{'skip-cert-verify': True, 'fingerprint': ''}), False, False, 'contract'),
-)
-ENTRY_REFUSED_TYPES = ('trojan', 'vmess')
-
-
-@unittest.skipUnless(yaml, 'PyYAML required')
-class ImportCase(isolation.SnapshotCase):
-    """import_snapshot() and then generate(), as an operator migrating an existing client file would."""
-
-    def source(self, nodes, sensitive=('cstone/Reality',)):
-        path = self.root / 'source.yaml'
-        groups = [{'name': aggregate.SENSITIVE, 'type': 'fallback', 'proxies': list(sensitive)}]
-        path.write_text(json.dumps({'proxies': nodes, 'proxy-groups': groups}, ensure_ascii=False))
-        return path
-
-    def import_into(self, name, nodes, sensitive=('cstone/Reality',)):
-        return fixtures.import_snapshot(self.root, name, self.source(nodes, sensitive))
-
-    def pools(self, name):
-        self.assertEqual(aggregate.generate(self.root, name), 0)
-        self.assertEqual(aggregate.generate(self.root, name, check=True), 0)
-        return {target: yaml.safe_load((self.root / 'clash-configs' / target / f'{name}.yaml').read_text()) for target in CLIENTS}
-
-
-class EntryVerificationTest(ImportCase):
-    def test_table_2_an_imported_node_joins_the_auto_pool_only_where_its_fields_verify_it(self):
-        base = [isolation.reality('cstone', 20), isolation.reality('lax', 21)]
-        for number, (text, node, stash, mihomo, _) in enumerate(ENTRY_ROWS):
-            with self.subTest(text):
-                name = f'pool{number}'
-                self.import_into(name, [*base, node])
-                for target, cfg in self.pools(name).items():
-                    joins = {'stash': stash, 'mihomo': mihomo}[target]
-                    self.assertEqual(isolation.auto_pool(cfg), ['lax/Reality'] + ([node['name']] if joins else []), target)
-
-    def test_table_2_an_imported_sensitive_fallback_must_be_a_vless_verified_in_both_clients(self):
-        for number, (text, node, _, _, outcome) in enumerate(ENTRY_ROWS):
-            with self.subTest(text):
-                name = f'fallback{number}'
-                nodes = [isolation.reality('cstone', 20), isolation.reality('lax', 21), node]
-                sensitive = ('cstone/Reality', node['name'])
-                if outcome == 'accepted':
-                    self.import_into(name, nodes, sensitive)
-                    for target, cfg in self.pools(name).items():
-                        groups = {g['name']: g for g in cfg['proxy-groups']}
-                        self.assertEqual(groups[aggregate.SENSITIVE]['proxies'], list(sensitive), target)
-                        self.assertEqual(isolation.auto_pool(cfg), ['lax/Reality'], target)
-                else:
-                    message = SENSITIVE_ERROR if outcome == 'unverified' else CONTRACT_ERROR
-                    with self.assertRaisesRegex(ValueError, message) as caught:
-                        self.import_into(name, nodes, sensitive)
-                    self.assertNotIn('203.0.113', str(caught.exception))
-                    self.assertFalse((self.root / 'profiles' / name).exists())
-
-    def test_table_2_other_node_types_are_refused_at_the_door(self):
-        for kind in ENTRY_REFUSED_TYPES:
-            with self.subTest(kind):
-                node = dict(plain_hy2(**{'skip-cert-verify': False}), type=kind, name=f'cand/{kind}')
-                with self.assertRaisesRegex(ValueError, CONTRACT_ERROR):
-                    self.import_into('other', [isolation.reality('cstone', 20), isolation.reality('lax', 21), node])
-                self.assertFalse((self.root / 'profiles' / 'other').exists())
-
+        self.assertEqual(checked, EXPECTED_ROWS + EXPECTED_ROWS // len(SKIP))
 
 # ----------------------------------------------------------------------------- 3. one canonical address
 # (label, one spelling, another spelling, the same server?)
@@ -303,68 +156,39 @@ ADDRESS_PAIRS = (
     ('two root dots', 'edge.example.com.', 'edge.example.com..', False),
     ('IPv6 beside IPv4', '2001:db8::1', '203.0.113.1', False),
 )
-# Brackets and surrounding spaces have no generator spelling (a bracket opens a YAML flow sequence), so these rows are
-# checked as snapshot JSON lines only.
-JSON_ONLY_ADDRESS_ROWS = ('surrounding spaces', 'IPv6 brackets', 'IPv6 brackets, upper case, expanded',
-                          'IPv4-mapped bracketed', 'IPv4-mapped bracketed upper case hex', 'bracketed and expanded IPv4-mapped')
 OTHER_ROLES = (node_identity.ROLE_TRADING, node_identity.ROLE_SOCIAL, node_identity.ROLE_MANUAL_ONLY, node_identity.ROLE_SENSITIVE)
 
 
-def address_node(host, key):
-    return '  - ' + json.dumps({'name': 'x', 'type': 'vless', 'server': host, 'port': 443, 'tls': True,
-                               'reality-opts': {'public-key': key}}) + '\n'
+def address_fields(host, key):
+    value = json.dumps(host) if host.strip() != host or host.startswith('[') else host
+    return node_identity.parse_node(
+        f'  - name: "x"\n    type: vless\n    server: {value}\n    reality-opts:\n      public-key: {key}\n')
 
 
-def address_block(host, key):
-    return f'  - name: "x"\n    type: vless\n    server: {host}\n    port: 443\n    tls: true\n    reality-opts:\n      public-key: {key}\n'
+class AddressTableTest(unittest.TestCase):
+    def test_invalid_server_names_are_rejected_without_echoing_the_node(self):
+        for name in ('US-Reality', 'cstone/', '/Reality', 'bad alias/Reality', 'a/b/c'):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, '服务器别名/协议') as caught:
+                node_identity.server_alias(name)
+            self.assertNotIn(name, str(caught.exception))
 
-
-def address_shapes(text):
-    return [('json', address_node)] + ([] if text in JSON_ONLY_ADDRESS_ROWS else [('block', address_block)])
-
-
-class AddressTableTest(isolation.SnapshotCase):
     def test_table_3_check_roles_refuses_one_server_under_two_roles_and_allows_one_role(self):
         for text, a, b, same in ADDRESS_PAIRS:
-            for shape, build in address_shapes(text):
-                fields = {'one/Reality': node_identity.parse_node(build(a, 'placeholder-key-1')),
-                          'two/Reality': node_identity.parse_node(build(b, 'placeholder-key-2'))}
-                for role in OTHER_ROLES:
-                    with self.subTest(f'{text} [{shape}] {role} vs ordinary'):
-                        roles = {'one': role}
-                        if same:
-                            with self.assertRaisesRegex(ValueError, f'服务器隔离冲突：one（{role}）与 two（普通）') as caught:
-                                node_identity.check_roles(fields, roles)
-                            self.assertNotIn('203.0.113', str(caught.exception))
-                            self.assertNotIn('example.com', str(caught.exception))
-                        else:
+            fields = {'one/Reality': address_fields(a, 'placeholder-key-1'),
+                      'two/Reality': address_fields(b, 'placeholder-key-2')}
+            for role in OTHER_ROLES:
+                with self.subTest(f'{text} {role} vs ordinary'):
+                    roles = {'one': role}
+                    if same:
+                        with self.assertRaisesRegex(ValueError, f'服务器隔离冲突：one（{role}）与 two（普通）') as caught:
                             node_identity.check_roles(fields, roles)
-                with self.subTest(f'{text} [{shape}] one role on both'):
-                    for role in (node_identity.ROLE_ORDINARY, *OTHER_ROLES):
-                        node_identity.check_roles(fields, {'one': role, 'two': role})
-
-    def test_table_3_a_snapshot_plan_refuses_a_sensitive_and_an_ordinary_alias_on_one_server(self):
-        for text, a, b, same in ADDRESS_PAIRS:
-            with self.subTest(text):
-                nodes = [dict(isolation.reality('cstone', 20), server=a), dict(isolation.reality('lax', 21), server=b)]
-                self.snapshot(nodes)
-                if same:
-                    message = self.assert_refused('服务器隔离冲突：cstone（敏感服务）与 lax（普通）')
-                    self.assertNotIn('203.0.113', message)
-                    self.assertNotIn('example.com', message)
-                else:
-                    for target, cfg in self.render().items():
-                        self.assertEqual(isolation.auto_pool(cfg), ['lax/Reality'], target)
-
-    def test_table_3_a_snapshot_plan_allows_two_ordinary_aliases_on_one_server_however_spelled(self):
-        for text, a, b, _ in ADDRESS_PAIRS:
-            with self.subTest(text):
-                nodes = [dict(isolation.reality('cstone', 20), server='198.51.100.77'), dict(isolation.reality('lax', 21), server=a),
-                         dict(isolation.reality('copy', 22), server=b)]
-                self.snapshot(nodes)
-                for target, cfg in self.render().items():
-                    self.assertEqual(isolation.auto_pool(cfg), ['lax/Reality', 'copy/Reality'], target)
-
+                        self.assertNotIn('203.0.113', str(caught.exception))
+                        self.assertNotIn('example.com', str(caught.exception))
+                    else:
+                        node_identity.check_roles(fields, roles)
+            with self.subTest(f'{text} one role on both'):
+                for role in (node_identity.ROLE_ORDINARY, *OTHER_ROLES):
+                    node_identity.check_roles(fields, {'one': role, 'two': role})
 
 # ----------------------------------------------------------------------------- 4. source claims
 def settings_of(path):
@@ -372,26 +196,16 @@ def settings_of(path):
 
 
 class SourceClaimTableTest(unittest.TestCase):
-    """A source that emits no node into a config, or a CDN that is not generated, never causes a conflict."""
+    """A source without the requested credential emits no node and creates no conflict."""
 
-    def world(self, *, devices='mac iphone', cdn='disabled', share='none', against='cstone', legacy=False,
-              gcloud_cdn_only=False, lax_cdn=False):
+    def world(self, devices, share, against):
         fixture = fixtures.AggregateTest()
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)
         self.fixture, self.root = fixture, fixture.root
-        if not legacy:
-            fixture.shared_plan()
         fixture.add_source('probe', 'probe', pin=False)
         fixture.save_plan()
-        if gcloud_cdn_only:
-            self.conf('backup', CDN_ONLY='true')
-        if lax_cdn:
-            self.conf('fast', CDN_ENABLE='true', CDN_HOSTNAME='cdn-shared.example.com')
-        host = {('CDN host', 'gcloud'): 'cdn.example.com', ('CDN host', 'lax'): 'cdn-shared.example.com'}.get((share, against), 'cdn-probe.example.com')
-        self.conf('probe', DEVICES=devices, CDN_HOSTNAME=host,
-                  **{'disabled': {'CDN_ENABLE': 'false'}, 'no-ws-path': {'CDN_ENABLE': 'true', 'CDN_WS_PATH': None},
-                     'generated': {'CDN_ENABLE': 'true'}, 'only': {'CDN_ENABLE': 'true', 'CDN_ONLY': 'true'}}[cdn])
+        self.conf('probe', DEVICES=devices)
         if share in ('STATIC_IP', 'REALITY_PUBLIC'):
             donor = {'cstone': 'primary', 'gcloud': 'backup', 'lax': 'fast'}[against]
             self.secret('probe', share, self.secret(donor, share))
@@ -415,87 +229,30 @@ class SourceClaimTableTest(unittest.TestCase):
         values[key] = value
         path.write_text(''.join(f'{k}={v}\n' for k, v in values.items()))
 
-    def outputs(self, device='mac'):
-        name = 'routing.yaml' if 'credential_identity' in self.fixture.plan else f'routing-{device}.yaml'
-        return {target: self.root / 'clash-configs' / target / name for target in CLIENTS}
-
     def assert_conflict(self, first, second, role='普通'):
         with self.assertRaisesRegex(ValueError, f'服务器隔离冲突：{first}（敏感服务）与 {second}（{role}）') as caught:
             self.fixture.generate()
         for private in ('203.0.113', 'example.com', 'AAAA', 'BBBB', 'CCCC', 'DDDD'):
             self.assertNotIn(private, str(caught.exception))
-        for device in ('mac', 'iphone'):
-            for path in self.outputs(device).values():
-                self.assertFalse(path.exists(), path)
-
-    def assert_pool(self, expected, device='mac'):
-        self.assertEqual(self.fixture.generate(), 0)
-        for target, path in self.outputs(device).items():
-            self.assertEqual(sorted(isolation.auto_pool(yaml.safe_load(path.read_text()))), sorted(expected), (device, target))
-
-    # What the probe adds to the ⚡ 自动测速 pool beside lax/Reality, by CDN state; lax's HY2 is unpinned and stays out.
-    POOL = {'disabled': ('probe/Reality',), 'no-ws-path': ('probe/Reality',),
-            'generated': ('probe/Reality', 'probe/CDN'), 'only': ('probe/CDN',)}
-
-    # The spec of a conflict between the probe (ordinary) and a source of another role, written as patterns. A source's
-    # STATIC_IP and REALITY_PUBLIC count whenever it emits a node into the config; a CDN host name counts only as
-    # the `server` of a CDN node the generator emitted. A source that emits nothing there holds no server in it.
-    CONFLICT_PATTERNS = (
-        {'emits': {'yes'}, 'share': {'STATIC_IP', 'REALITY_PUBLIC'}},
-        {'emits': {'yes'}, 'share': {'CDN host'}, 'cdn': {'generated', 'only'}},
-    )
-
-    def conflicts_by_spec(self, emits, share, cdn):
-        row = {'emits': 'yes' if emits else 'no', 'share': share, 'cdn': cdn}
-        return any(all(row[key] in allowed for key, allowed in pattern.items()) for pattern in self.CONFLICT_PATTERNS)
+        for target in CLIENTS:
+            self.assertFalse(self.fixture.output(target=target).exists())
 
     @unittest.skipUnless(yaml, 'PyYAML required')
-    def test_table_4_a_sensitive_source_against_the_probe_in_a_shared_identity_plan(self):
-        for devices, cdn, share in itertools.product(('mac iphone', 'iphone'), ('disabled', 'no-ws-path', 'generated', 'only'),
-                                                     ('none', 'STATIC_IP', 'REALITY_PUBLIC', 'CDN host')):
-            emits = 'mac' in devices.split()
-            against = 'gcloud' if share == 'CDN host' else 'cstone'
-            with self.subTest(f'probe DEVICES={devices} CDN {cdn} shares {share} with {against} (different roles)'):
-                self.world(devices=devices, cdn=cdn, share=share, against=against)
-                if self.conflicts_by_spec(emits, share, cdn):
+    def test_table_4_one_server_can_only_be_shared_by_sources_of_the_same_role(self):
+        for devices, share, against in itertools.product(('mac iphone', 'iphone'),
+                                                         ('none', 'STATIC_IP', 'REALITY_PUBLIC'),
+                                                         ('cstone', 'gcloud', 'lax')):
+            with self.subTest(devices=devices, share=share, against=against):
+                self.world(devices, share, against)
+                emits = 'mac' in devices.split()
+                if emits and share != 'none' and against != 'lax':
                     self.assert_conflict(against, 'probe')
                 else:
-                    self.assert_pool(['lax/Reality', *(self.POOL[cdn] if emits else ())])
-
-    @unittest.skipUnless(yaml, 'PyYAML required')
-    def test_table_4_a_cdn_only_sensitive_source_still_holds_its_address_and_key(self):
-        # (probe DEVICES, probe CDN, shared, conflict): the sensitive profile emits its CDN node only
-        for devices, cdn, share, conflict in (('mac iphone', 'disabled', 'STATIC_IP', True), ('mac iphone', 'disabled', 'REALITY_PUBLIC', True),
-                                              ('mac iphone', 'generated', 'CDN host', True), ('mac iphone', 'disabled', 'none', False),
-                                              ('iphone', 'disabled', 'STATIC_IP', False)):
-            with self.subTest(f'CDN-only gcloud, probe DEVICES={devices} CDN {cdn} shares {share}'):
-                self.world(devices=devices, cdn=cdn, share=share, against='gcloud', gcloud_cdn_only=True)
-                if conflict:
-                    self.assert_conflict('gcloud', 'probe')
-                else:
-                    self.assert_pool(['lax/Reality', *(self.POOL[cdn] if 'mac' in devices.split() else ())])
-
-    @unittest.skipUnless(yaml, 'PyYAML required')
-    def test_table_4_two_ordinary_sources_may_share_whatever_they_emit(self):
-        for cdn, share in (('disabled', 'STATIC_IP'), ('disabled', 'REALITY_PUBLIC'), ('generated', 'CDN host')):
-            with self.subTest(f'probe CDN {cdn} shares {share} with lax (same role)'):
-                self.world(cdn=cdn, share=share, against='lax', lax_cdn=share == 'CDN host')
-                self.assert_pool(['lax/Reality', *(('lax/CDN',) if share == 'CDN host' else ()), *self.POOL[cdn]])
-
-    @unittest.skipUnless(yaml, 'PyYAML required')
-    def test_table_4_per_device_configs_judge_each_device_on_its_own_nodes(self):
-        # Legacy devices plan: one config per device. The probe emits only into the iphone config.
-        with self.subTest('iphone-only probe shares STATIC_IP with the sensitive source: both are in the iphone config'):
-            self.world(devices='iphone', share='STATIC_IP', legacy=True)
-            self.assert_conflict('cstone', 'probe')
-        with self.subTest('iphone-only probe shares nothing'):
-            self.world(devices='iphone', legacy=True)
-            self.assert_pool(['lax/Reality'], 'mac')
-            self.assert_pool(['lax/Reality', 'probe/Reality'], 'iphone')
-        with self.subTest('iphone-only probe shares STATIC_IP with the ordinary lax'):
-            self.world(devices='iphone', share='STATIC_IP', against='lax', legacy=True)
-            self.assert_pool(['lax/Reality'], 'mac')
-            self.assert_pool(['lax/Reality', 'probe/Reality'], 'iphone')
+                    self.assertEqual(self.fixture.generate(), 0)
+                    expected = ['lax/Reality', 'probe/Reality'] if emits else ['lax/Reality']
+                    for target in CLIENTS:
+                        cfg = yaml.safe_load(self.fixture.output(target=target).read_text())
+                        self.assertEqual(isolation.auto_pool(cfg), expected, target)
 
 
 # ----------------------------------------------------------------------------- 5. generator-block duplicate keys
@@ -537,39 +294,12 @@ class DuplicateKeyTableTest(unittest.TestCase):
                 self.assertNotIn('203.0.113', str(caught.exception))
 
 
-# ----------------------------------------------------------------------------- 6. the three GitHub review comments
 @unittest.skipUnless(yaml, 'PyYAML required')
-class ReviewCommentTest(ImportCase):
-    def test_comment_1_serialized_snapshot_nodes_are_judged_by_fields_not_by_text(self):
-        # An imported HY2 that skips certificate checking and has no pin stays out of the auto pool;
-        # a sensitive fallback VLESS that cannot be verified is refused at the import.
-        skipping = plain_hy2(**{'skip-cert-verify': True})
-        self.import_into('first', [isolation.reality('cstone', 20), isolation.reality('lax', 21), skipping])
-        for target, cfg in self.pools('first').items():
-            self.assertEqual(isolation.auto_pool(cfg), ['lax/Reality'], target)
-        unverified = plain_vless(**{'skip-cert-verify': True})
-        with self.assertRaisesRegex(ValueError, SENSITIVE_ERROR):
-            self.import_into('second', [isolation.reality('cstone', 20), isolation.reality('lax', 21), dict(unverified, name='gcloud/CDN')],
-                             ('cstone/Reality', 'gcloud/CDN'))
-        self.assertFalse((self.root / 'profiles' / 'second').exists())
-
-    def test_comment_2_a_sensitive_server_is_excluded_whole_by_alias_and_never_shares_a_machine(self):
-        # Names without an `alias/` prefix are refused, so no sensitive node can hide from the exclusion by its name.
-        unqualified = dict(isolation.reality('cstone', 20), name='US-Reality')
-        with self.assertRaisesRegex(ValueError, '服务器别名/协议'):
-            self.import_into('third', [unqualified, isolation.reality('lax', 21)], ('US-Reality',))
-        self.assertFalse((self.root / 'profiles' / 'third').exists())
-        # A same-machine sibling under another alias is refused across roles.
-        sibling = isolation.hy2('lax', 20, **{'skip-cert-verify': False})
-        with self.assertRaisesRegex(ValueError, '服务器隔离冲突：cstone（敏感服务）与 lax（普通）'):
-            self.import_into('fourth', [isolation.reality('cstone', 20), isolation.reality('lax', 21), sibling])
-        self.assertFalse((self.root / 'profiles' / 'fourth').exists())
-
-    def test_comment_3_strict_mihomo_with_google_ai_following_sensitive_routes_the_studio_backends_to_ai(self):
+class ReviewCommentTest(unittest.TestCase):
+    def test_strict_mihomo_with_google_ai_following_sensitive_routes_the_studio_backends_to_ai(self):
         fixture = fixtures.AggregateTest()
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)
-        fixture.shared_plan()
         fixture.plan.update(mihomo_main_policy='strict', google_ai_follow_sensitive=True)
         fixture.save_plan()
         self.assertEqual(fixture.generate(target='mihomo'), 0)

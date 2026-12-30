@@ -30,8 +30,6 @@ release_sha256() {
     https://github.com/apernet/hysteria/releases/download/app/v2.10.0/hysteria-linux-arm64) echo 8995b33085f7b07769955e23c1c53468064ebf6c408b1d7b663044556898426a ;;
     https://github.com/anytls/anytls-go/releases/download/v0.0.13/anytls_0.0.13_linux_amd64.zip) echo 7e80fc099ea54a71110d256dd60648c47c63c70a3c499eb1f6d7aaa4edb7016f ;;
     https://github.com/anytls/anytls-go/releases/download/v0.0.13/anytls_0.0.13_linux_arm64.zip) echo 88cb762c3c8eb56b46a2d8d6feab9c0858655192143fc164874229499246a956 ;;
-    https://github.com/cloudflare/cloudflared/releases/download/2026.7.2/cloudflared-linux-amd64) echo ec905ea7b7e327ff8abdde8cb64697a2152de74dbcdbf6aec9db8364eb3886cd ;;
-    https://github.com/cloudflare/cloudflared/releases/download/2026.7.2/cloudflared-linux-arm64) echo 405df476437e027fc6d18729a5a77155c0a33a6082aeee60a799a688f3052e66 ;;
     *) echo "组件版本没有已验证的 SHA256；请先更新 core/download.sh" >&2; return 1 ;;
   esac
 }

@@ -13,7 +13,7 @@ Stash 使用 `PROCESS-NAME` 的包路径前缀模式，末尾 `/` 必须保留�
 
 Mihomo 主配置启用 `balanced` 且指定 `mihomo_agy_proxy` 时，[Google AI 专用出口](omb-agy-routing.md)会在此通用规则之前匹配标准安装路径的 `language_server` 访问 Google API，以及 Gemini 网页与其生成接口；其他应用流量仍遵循上述默认行为。
 
-[Stash Mac 4.2.0 更新记录](https://stash.wiki/en/release-notes/macos)明确新增了末尾 `/` 的进程路径前缀匹配。本机 Stash 为 4.2.0，满足这项规则的版本要求。应用规则依赖客户端能识别连接的本机进程；浏览器登录、应用启动的外部 `curl` / Python / Node、远端 SSH 执行和不在这些包内的工具不继承应用身份。应用移到其他目录后应修改路径。iOS 忽略进程规则。2026-09-25 起的共享汇总文件保留 Mac 应用规则以便两端共用；iOS 依靠域名规则和敏感主备兜底。旧版分设备计划仅对 `mac` 输出应用规则；新的共享文件保留应用规则。参见 [Stash 规则类型](https://stash.wiki/rules/rule-types)。
+[Stash Mac 4.2.0 更新记录](https://stash.wiki/en/release-notes/macos)明确新增了末尾 `/` 的进程路径前缀匹配。本机 Stash 为 4.2.0，满足这项规则的版本要求。应用规则依赖客户端能识别连接的本机进程；浏览器登录、应用启动的外部 `curl` / Python / Node、远端 SSH 执行和不在这些包内的工具不继承应用身份。应用移到其他目录后应修改路径。iOS 忽略进程规则。2026-09-25 起的共享汇总文件保留 Mac 应用规则以便两端共用；iOS 依靠域名规则和敏感主备兜底。参见 [Stash 规则类型](https://stash.wiki/rules/rule-types)。
 
 应用规则覆盖包内程序发出的公网业务、更新、插件与遥测请求；局域网优先直连。不能由此声称所有 DNS 查询也带有应用身份：共享汇总文件的未知域名解析默认使用敏感线路，核心 API 和登录域名仍保留明确 DNS 策略。
 

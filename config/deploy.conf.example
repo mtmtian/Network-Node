@@ -8,31 +8,9 @@ CLIENT_CONFIG_ENABLE=true
 # 共享既有节点身份；留空优先 mac，无 mac 时用 DEVICES 的第一个身份。
 CLIENT_IDENTITY=
 # 默认日常分流：已知 AI 及其依赖优先走 AI 线路，普通国内流量默认直连。
-# true 为可选严格模式：全部公网固定走同一 VPS 的 Reality/CDN，国内也代理。
-# 严格模式不自动切到 HY2/AnyTLS/WARP；不需要时保持 false。
+# true 为可选严格模式：全部公网固定走同一 VPS 的 Reality，国内也代理。
+# 严格模式不自动切到 HY2/AnyTLS；不需要时保持 false。
 AI_STRICT_MODE=false
-
-# GCP 项目 ID（仅 GCP 入口必填）。留空时 deploy-gcp.sh 会读取 gcloud 当前项目并提示确认
-PROJECT_ID=
-# GCP 管理账号。首次配置后自动保存，后续部署不跟随 gcloud 的全局默认账号。
-GCP_ACCOUNT=
-# 可选：本机 GCP 管理请求使用的 HTTP 代理（例如 http://127.0.0.1:7890）。
-# IAP 无法连接、但本机代理可用时填写；不影响服务器出口或客户端分流。
-GCP_HTTP_PROXY=
-# 可选：本机恢复验收强制从物理网卡发起，避免 TUN / fake-IP 制造可达假象。
-# macOS 常用 en0；留空沿用系统路由。CDN 解析经该网卡访问 AliDNS DoH。
-# 只影响 cdn-check、部署后的 CDN 验收和换 IP 的 TCP 验收，不写入设备 YAML。
-PROBE_INTERFACE=
-
-# 区域 / 可用区。Free Tier 免费区：us-west1 / us-central1 / us-east1
-REGION=us-west1
-ZONE=us-west1-a
-
-# 资源命名
-INSTANCE_NAME=vpn-us
-IP_NAME=vpn-us-ip
-MACHINE_TYPE=e2-micro
-NETWORK_TIER=PREMIUM
 
 # Reality 主节点端口、目标与 SNI。1.1.1.1 使用 IP 证书，因此 SNI 留空。
 # target 与 SNI 分开，避免目标站 TLS 行为变化导致认证回落。
@@ -75,35 +53,7 @@ DEVICES="mac iphone"
 # 国内 DoH 解析器 IP 显式关联国内流量组，跟随该组选择；其他业务 DNS 走 AI 出口。
 PRIVACY_MODE=false
 
-# ── Cloudflare CDN 备用入口（可选）──
-# 应对本地网络无法直连 VPS IP；出口仍是同一 VPS，不改变目标网站看到的出口 IP。
-# 开启后多一条入口：客户端 → Cloudflare 边缘 → Cloudflare Tunnel → cloudflared@VM
-# → xray VLESS+WS(127.0.0.1:8080) → 直出。客户端只与 Cloudflare anycast IP 通信，
-# 走 CDN 时线路侧不直连 VM；Reality 优先模式仍会尝试真实 IP。false 时跳过；
-# true 时必须先准备 CF_API_TOKEN，缺失会在改服务器前直接停止。
-CDN_ENABLE=false
-# true 时只生成 Cloudflare WS 节点，并关闭直连代理端口；会失去原生 HY2/AnyTLS 直连能力。
-CDN_ONLY=false
-# CF 上指向本 tunnel 的子域（该域名需已托管在 Cloudflare）
-CDN_HOSTNAME=cdn2.example.com
-# 新建的独立 tunnel 名（与其它机器互不影响）
-CDN_TUNNEL_NAME=vpn-us-cdn
-# WebSocket 路径。留空 = 自动随机生成（写入 .secrets.env）
-CDN_WS_PATH=
-
-# ── 可选：直连 VPS 的 Reality + WARP 出站节点 ──
-# true 时额外生成 US-Reality-WARP：客户端仍直连 VPS，只有服务端出站经过 WARP。
-# 它不隐藏 VPS 入口 IP；仅供手动选择，不加入自动测速或自动故障切换，避免自动选择改变公网出口。
-# 与 CDN_ONLY=true 互斥；WARP_REALITY_PORT 留空时自动生成 40000-49999 端口。
-WARP_ENABLE=false
-WARP_SOCKS_PORT=40000
-WARP_REALITY_PORT=
-
 # 固定服务端组件版本；升级须同步更新 core/download.sh 中已核验的 SHA256。
 XRAY_VERSION=v26.3.27
 HYSTERIA_VERSION=app/v2.10.0
 ANYTLS_VERSION=0.0.13
-CLOUDFLARED_VERSION=2026.7.2
-# 注意：CF_API_TOKEN（建隧道用）与 CF_TUNNEL_TOKEN（cloudflared 连接用）属密钥，
-# 不写在本文件，只放 .secrets.env。Token 权限需要 Account>Cloudflare Tunnel:Edit、
-# Zone>Zone:Read、Zone>DNS:Edit，并限制到目标 zone。

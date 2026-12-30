@@ -176,7 +176,7 @@ class DeployOutputTest(unittest.TestCase):
 
     def test_reality_client_password_is_redacted_from_logs(self):
         command = (
-            f'. "{PROJECT_ROOT / "core" / "common.sh"}"; '
+            f'PROFILE_NAME=test; . "{PROJECT_ROOT / "core" / "common.sh"}"; '
             f'. "{PROJECT_ROOT / "core" / "deploy.sh"}"; '
             "printf 'before\\nREALITY_PUBLIC_KEY=client-secret\\nafter\\n' | redact_server_output"
         )
@@ -241,8 +241,9 @@ class DeployOutputTest(unittest.TestCase):
             source_state = root / "profiles" / "cstone"
             source_state.mkdir(parents=True)
             (source_state / "deploy.conf").write_text(
-                "PROJECT_ID=vps\nDEVICES=mac\nREALITY_PORT=443\n"
+                "DEVICES=mac\nREALITY_PORT=443\n"
                 "CLIENT_FILE_PREFIX=cstonecloud\n"
+                "CDN_ENABLE=false\nCDN_HOSTNAME=old.example.com\nWARP_ENABLE=false\nGCP_ACCOUNT=test@example.com\n"
             )
             (source_state / ".secrets.env").write_text("DO_NOT_COPY=secret\n")
             command = textwrap.dedent(
@@ -261,7 +262,7 @@ class DeployOutputTest(unittest.TestCase):
                 . "$PROJECT_DIR/providers/vps.sh"
                 VPS_SSH_PORT=22 VPS_SSH_KEY=/test/key VPS_ADMIN_USER=mt VPS_BOOTSTRAP_USER=root VPS_SSH_INTERFACE=
                 provider_configure >/dev/null
-                grep -Fx 'PROJECT_ID=vps' "$CONF_FILE" >/dev/null
+                ! grep -E '^(CDN|WARP|GCP)_' "$CONF_FILE" || exit 1
                 grep -Fx 'DEVICES=mac' "$CONF_FILE" >/dev/null
                 grep -Fx 'REALITY_PORT=443' "$CONF_FILE" >/dev/null
                 grep -Fx 'CLIENT_FILE_PREFIX=cstone-next' "$CONF_FILE" >/dev/null
@@ -321,138 +322,46 @@ class DeployOutputTest(unittest.TestCase):
             )
             self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
 
-    def test_server_env_includes_optional_warp_settings(self):
+    def test_removed_features_stop_deployment_before_ssh_or_profile_writes(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
-            state = root / "state"
-            state.mkdir()
-            command = textwrap.dedent(
-                f"""
-                set -euo pipefail
-                PROJECT_DIR={shlex.quote(str(PROJECT_ROOT))}
-                PROFILE_NAME=test
-                NETWORK_NODE_STATE_DIR={shlex.quote(str(state))}
-                . "$PROJECT_DIR/core/common.sh"
-                . "$PROJECT_DIR/core/deploy.sh"
-                DEVICES=mac
-                WARP_ENABLE=true
-                WARP_SOCKS_PORT=40000
-                setkv WARP_REALITY_PORT 42000
-                setkv WARP_REALITY_UUID_mac 00000000-0000-4000-8000-000000000004
-                target={shlex.quote(str(root / 'server-env.sh'))}
-                build_server_env "$target"
-                unset WARP_ENABLE WARP_SOCKS_PORT WARP_REALITY_PORT WARP_REALITY_UUID_mac
-                . "$target"
-                test "$WARP_ENABLE" = true
-                test "$WARP_SOCKS_PORT" = 40000
-                test "$WARP_REALITY_PORT" = 42000
-                test "$WARP_REALITY_UUID_mac" = 00000000-0000-4000-8000-000000000004
-                """
-            )
-            result = subprocess.run(
-                ["bash", "-c", command],
-                text=True,
-                capture_output=True,
-                check=False,
-            )
-            self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+            for name in ("core", "providers", "config"):
+                shutil.copytree(PROJECT_ROOT / name, root / name)
+            shutil.copy(PROJECT_ROOT / "deploy-vps.sh", root)
+            fake_bin = root / "bin"
+            fake_bin.mkdir()
+            for name in ("ssh", "scp", "ssh-copy-id"):
+                (fake_bin / name).write_text("#!/bin/sh\ntouch \"$REMOTE_TOUCHED\"\nexit 1\n")
+                (fake_bin / name).chmod(0o755)
+            key = root / "key"
+            key.touch()
+            (root / "key.pub").touch()
+            touched = root / "remote-touched"
+            env = os.environ | {"PATH": f"{fake_bin}:{os.environ['PATH']}", "REMOTE_TOUCHED": str(touched)}
+            env.pop("NETWORK_NODE_STATE_DIR", None)
+            source = root / "profiles" / "old"
+            source.mkdir(parents=True)
 
-    def test_secret_generation_creates_warp_credentials_when_enabled(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = pathlib.Path(tmp)
-            state = root / "state"
-            state.mkdir()
-            (state / "deploy.conf").write_text("DEVICES=mac\nWARP_ENABLE=true\n")
-            env = os.environ.copy()
-            env["PROJECT_DIR"] = str(PROJECT_ROOT)
-            env["PROFILE_NAME"] = "test"
-            env["NETWORK_NODE_STATE_DIR"] = str(state)
-            result = subprocess.run(
-                ["bash", str(PROJECT_ROOT / "core" / "secrets.sh")],
-                env=env,
-                text=True,
-                capture_output=True,
-                check=False,
-            )
-            self.assertEqual(result.returncode, 0, result.stderr)
-            secrets = (state / ".secrets.env").read_text()
-            self.assertRegex(secrets, r"(?m)^WARP_REALITY_PORT=4[0-9]{4}$")
-            self.assertRegex(
-                secrets,
-                r"(?m)^WARP_REALITY_UUID_mac=[0-9a-f-]{36}$",
-            )
+            def deploy(profile, *args):
+                return subprocess.run(
+                    ["bash", str(root / "deploy-vps.sh"), "--profile", profile, "--host", "203.0.113.10",
+                     "--ssh-key", str(key), "--install-key", *args],
+                    env=env, text=True, capture_output=True, check=False)
 
-    def test_server_setup_contains_opt_in_warp_outbound_contract(self):
-        setup = (PROJECT_ROOT / "core" / "setup-server.sh").read_text()
-        self.assertIn("warp-cli --accept-tos mode proxy", setup)
-        self.assertIn("warp-outbound", setup)
-        self.assertIn('"inboundTag": ["warp-reality"]', setup)
-
-    def test_cdn_setup_runs_with_active_profile_before_host_changes(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = pathlib.Path(tmp)
-            shutil.copytree(PROJECT_ROOT / "core", root / "core")
-            shutil.copytree(PROJECT_ROOT / "config", root / "config")
-            fake_cf = root / "core" / "cloudflare.sh"
-            fake_cf.write_text(
-                "#!/usr/bin/env bash\n"
-                "set -euo pipefail\n"
-                "printf '%s' \"$PROFILE_NAME\" > \"$NETWORK_NODE_STATE_DIR/cf-profile\"\n"
-                "printf 'CF_TUNNEL_TOKEN=test-tunnel\\n' >> \"$NETWORK_NODE_STATE_DIR/.secrets.env\"\n"
-            )
-            fake_cf.chmod(0o755)
-            (root / 'core/cdn_probe.py').write_text(
-                'import pathlib, sys\n'
-                'state = pathlib.Path(sys.argv[1])\n'
-                'assert (state / "cf-profile").exists()\n'
-                'assert "REALITY_PUBLIC=" in (state / ".secrets.env").read_text()\n'
-                '(state / "cdn-probed").touch()\n'
-            )
-            command = textwrap.dedent(
-                f"""
-                set -euo pipefail
-                PROJECT_DIR={shlex.quote(str(root))}
-                PROFILE_NAME=cdn-test
-                NETWORK_NODE_STATE_DIR={shlex.quote(str(root / 'state'))}
-                . "$PROJECT_DIR/core/common.sh"
-                . "$PROJECT_DIR/core/deploy.sh"
-                PROVIDER_TITLE='Test CDN'
-                PROVIDER_DESCRIPTION='provider=test'
-                provider_init() {{ :; }}
-                provider_preflight() {{ :; }}
-                provider_configure() {{
-                    mkdir -p "$STATE_DIR"
-                    cat > "$CONF_FILE" <<'EOF'
-DEVICES="mac"
-REALITY_TARGET=1.1.1.1:443
-REALITY_SNI=
-REALITY_PORT=443
-CDN_ENABLE=true
-CDN_ONLY=false
-CDN_HOSTNAME=cdn.example.com
-CDN_TUNNEL_NAME=cdn-test
-EOF
-                    printf 'CF_API_TOKEN=test-api-token\\n' > "$SECRETS_FILE"
-                }}
-                provider_provision() {{
-                    test "$(cat \"$STATE_DIR/cf-profile\")" = "$PROFILE_NAME"
-                    setkv STATIC_IP 203.0.113.10
-                }}
-                provider_install() {{ printf 'REALITY_PUBLIC_KEY=test-public-key\\n'; }}
-                provider_print_summary() {{ :; }}
-                run_deploy >/dev/null
-                test -f "$STATE_DIR/cf-profile"
-                test -f "$STATE_DIR/cdn-probed"
-                test -f "$PROJECT_DIR/clash-configs/stash/cdn-test.yaml"
-                """
-            )
-            result = subprocess.run(
-                ["bash", "-c", command],
-                text=True,
-                capture_output=True,
-                check=False,
-            )
-            self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+            for setting in ("CDN_ENABLE=true", "CDN_ONLY=true", "WARP_ENABLE=true"):
+                (source / "deploy.conf").write_text(f"DEVICES=mac\n{setting}\n")
+                for profile, args in (("old", ()), ("new", ("--copy-config-from", "old"))):
+                    with self.subTest(setting=setting, profile=profile):
+                        result = deploy(profile, *args)
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn("已移除", result.stderr)
+                        self.assertFalse(touched.exists())
+                        self.assertEqual([p.name for p in source.iterdir()], ["deploy.conf"])
+                        self.assertFalse((root / "profiles/new").exists())
+            # The same harness does reach the remote step once the retired switch is off.
+            (source / "deploy.conf").write_text("DEVICES=mac\nCDN_ENABLE=false\n")
+            self.assertNotEqual(deploy("old").returncode, 0)
+            self.assertTrue(touched.exists())
 
 
 if __name__ == "__main__":

@@ -31,10 +31,7 @@ ensure_port() {
 
   port="$(python3 - "$min" "$max" <<'PY'
 import os, secrets, sys
-used = {os.environ.get(key, "") for key in ("REALITY_PORT", "ANYTLS_PORT", "HY2_PORT", "WARP_REALITY_PORT", "VPS_SSH_PORT")}
-used.add(os.environ.get("WARP_SOCKS_PORT", "40000"))
-if os.environ.get("CDN_ENABLE") == "true":
-    used.update(("8080", "20241"))
+used = {os.environ.get(key, "") for key in ("REALITY_PORT", "ANYTLS_PORT", "HY2_PORT", "VPS_SSH_PORT")}
 available = [port for port in range(int(sys.argv[1]), int(sys.argv[2]) + 1) if str(port) not in used]
 print(secrets.choice(available))
 PY
@@ -45,9 +42,6 @@ PY
 # HY2/AnyTLS 端口：deploy.conf 已指定则沿用，否则随机高位端口（落入 .secrets.env）
 ensure_port HY2_PORT 30000 39999
 ensure_port ANYTLS_PORT 20000 29999
-if [ "${WARP_ENABLE:-false}" = "true" ]; then
-  ensure_port WARP_REALITY_PORT 40000 49999
-fi
 
 # Reality short-id 与 AnyTLS 共享密码
 ensure_secret REALITY_SHORTID "$(rand_short)"
@@ -70,7 +64,7 @@ for old_device in $previous_devices; do
         rotated=true
       fi
       removed_tmp="$(mktemp "$STATE_DIR/.revoked.XXXXXX")"
-      grep -vE "^(REALITY_UUID|HY2_PASS|CDN_UUID|WARP_REALITY_UUID)_${old_device}=" "$SECRETS_FILE" > "$removed_tmp" || true
+      grep -vE "^(REALITY_UUID|HY2_PASS)_${old_device}=" "$SECRETS_FILE" > "$removed_tmp" || true
       mv "$removed_tmp" "$SECRETS_FILE"
       chmod 600 "$SECRETS_FILE"
       ;;
@@ -82,27 +76,7 @@ setkv ANYTLS_DEVICES "${DEVICES:-mac iphone}"
 for d in ${DEVICES:-mac iphone}; do
   ensure_secret "REALITY_UUID_$d" "$(gen_uuid)"
   ensure_secret "HY2_PASS_$d"     "$(rand_psk)"
-  if [ "${WARP_ENABLE:-false}" = "true" ]; then
-    ensure_secret "WARP_REALITY_UUID_$d" "$(gen_uuid)"
-  fi
 done
-
-# ── Cloudflare CDN 套娃出口的密钥（仅 CDN_ENABLE=true 时）──
-if [ "${CDN_ENABLE:-false}" = "true" ]; then
-  if [ -z "$(secret_get CF_API_TOKEN)" ]; then
-    die "CDN_ENABLE=true 但缺 CF_API_TOKEN；请先写入 $SECRETS_FILE 后重跑"
-  fi
-  # WS 路径：deploy.conf 指定则沿用，否则随机（不带前导斜杠，gen-clash 与服务端统一加）
-  if [ -n "${CDN_WS_PATH:-}" ]; then
-    setkv CDN_WS_PATH "${CDN_WS_PATH#/}"
-  else
-    ensure_secret CDN_WS_PATH "$(openssl rand -hex 12)"
-  fi
-  # 每设备独立 CDN UUID，与 Reality UUID 不同 -> 两条链路凭据隔离
-  for d in ${DEVICES:-mac iphone}; do
-    ensure_secret "CDN_UUID_$d" "$(gen_uuid)"
-  done
-fi
 
 if [ "${HY2_OBFS_ENABLE:-false}" = "true" ]; then
   ensure_secret HY2_OBFS_PASSWORD "$(rand_psk)"

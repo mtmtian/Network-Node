@@ -9,7 +9,8 @@ import sys
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}\Z")
 FILE_PREFIX_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
 DEVICE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_]{0,63}\Z")
-GENERATED_OPTIONS = {"HY2_PORT", "ANYTLS_PORT", "WARP_REALITY_PORT", "CDN_WS_PATH"}
+GENERATED_OPTIONS = {"HY2_PORT", "ANYTLS_PORT"}
+RETIRED_SWITCHES = ("CDN_ENABLE", "CDN_ONLY", "WARP_ENABLE")
 CONNECTION_KEYS = (
     "VPS_HOST", "VPS_SSH_PORT", "VPS_SSH_KEY", "VPS_ADMIN_USER",
     "VPS_BOOTSTRAP_USER", "VPS_SSH_INTERFACE",
@@ -48,6 +49,11 @@ def load_settings(state_dir):
 
 
 def validate(settings, *, deployment=False):
+    for key in RETIRED_SWITCHES:
+        if settings.get(key, "false") != "false":
+            raise ValueError(f"{key} 对应的 CDN Tunnel / WARP 功能已移除；请在 deploy.conf 改为 false 后重试")
+    if deployment and settings.get("GCP_ACCOUNT"):
+        raise ValueError("GCP 托管部署已移除；如确认按普通 VPS 接管此机器，请先清空 deploy.conf 的 GCP_ACCOUNT")
     devices = settings.get("DEVICES", "mac iphone").split()
     if not devices or len(set(devices)) != len(devices):
         raise ValueError("DEVICES 不能为空或重复")
@@ -57,20 +63,14 @@ def validate(settings, *, deployment=False):
         raise ValueError("已保存的 AnyTLS 设备清单无效")
     if settings.get("CLIENT_IDENTITY") and settings["CLIENT_IDENTITY"] not in devices:
         raise ValueError("CLIENT_IDENTITY 必须是 DEVICES 中的已有身份")
-    for key in ("CLIENT_CONFIG_ENABLE", "CDN_ENABLE", "CDN_ONLY", "WARP_ENABLE", "PRIVACY_MODE",
-                "AI_STRICT_MODE", "HY2_OBFS_ENABLE", "HY2_ACME_ENABLE"):
+    for key in ("CLIENT_CONFIG_ENABLE", "PRIVACY_MODE", "AI_STRICT_MODE", "HY2_OBFS_ENABLE", "HY2_ACME_ENABLE"):
         if key in settings and settings[key] not in ("true", "false"):
             raise ValueError(f"{key} 只能为 true/false")
-    for key in ("REALITY_PORT", "HY2_PORT", "ANYTLS_PORT", "WARP_REALITY_PORT", "WARP_SOCKS_PORT"):
+    for key in ("REALITY_PORT", "HY2_PORT", "ANYTLS_PORT"):
         value = settings.get(key, "")
         if value and (not value.isdecimal() or not 1 <= int(value) <= 65535):
             raise ValueError(f"{key} 必须是 1-65535 的整数")
-    tcp = [settings.get(key) for key in ("REALITY_PORT", "ANYTLS_PORT")]
-    if settings.get("WARP_ENABLE") == "true":
-        tcp += [settings.get("WARP_REALITY_PORT"), settings.get("WARP_SOCKS_PORT", "40000")]
-    if settings.get("CDN_ENABLE") == "true":
-        tcp += ['8080', '20241']  # Xray WS origin and cloudflared loopback metrics.
-    tcp = [int(port) for port in tcp if port]
+    tcp = [int(settings[key]) for key in ("REALITY_PORT", "ANYTLS_PORT") if settings.get(key)]
     if len(set(tcp)) != len(tcp):
         raise ValueError("TCP 监听端口不能重复")
     port_range = settings.get("HY2_PORT_RANGE", "")
@@ -79,8 +79,6 @@ def validate(settings, *, deployment=False):
         if not match or not 1 <= int(match[1]) <= int(match[2]) <= 65535:
             raise ValueError("HY2_PORT_RANGE 必须是有效的起止范围，如 30000-30010")
     target = settings.get("CLIENT_TARGET", "stash")
-    if settings.get('PROBE_INTERFACE') and not re.fullmatch(r'[A-Za-z][A-Za-z0-9_.:-]{0,63}', settings['PROBE_INTERFACE']):
-        raise ValueError('PROBE_INTERFACE 必须是有效网卡名称，如 en0')
     if target not in ("stash", "mihomo"):
         raise ValueError("CLIENT_TARGET 只能为 stash/mihomo")
     hop = settings.get("HY2_HOP_INTERVAL", "")
@@ -91,28 +89,15 @@ def validate(settings, *, deployment=False):
         requires_stash = target == "stash" or (deployment and settings.get("CLIENT_CONFIG_ENABLE", "true") != "false")
         if requires_stash and match[2]:
             raise ValueError("Stash/双客户端部署的 HY2_HOP_INTERVAL 需要整数秒；范围仅用于显式 --client mihomo 渲染")
-    for key in ("REALITY_SNI", "HY2_SNI", "HY2_ACME_DOMAIN", "CDN_HOSTNAME"):
+    for key in ("REALITY_SNI", "HY2_SNI", "HY2_ACME_DOMAIN"):
         if settings.get(key) and not re.fullmatch(r"[A-Za-z0-9.-]+", settings[key]):
             raise ValueError(f"{key} 必须是域名或 IPv4 地址")
-    if settings.get("CDN_TUNNEL_NAME") and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}", settings["CDN_TUNNEL_NAME"]):
-        raise ValueError("CDN_TUNNEL_NAME 仅支持 1-128 位字母、数字、下划线和连字符")
-    if settings.get("CDN_WS_PATH") and not re.fullmatch(r"[A-Za-z0-9_./~-]+", settings["CDN_WS_PATH"]):
-        raise ValueError("CDN_WS_PATH 只能包含 URL 路径字符，不支持空格、引号或查询参数")
     for key in ("HY2_UP", "HY2_DOWN"):
         if settings.get(key) and not re.fullmatch(r"\d+(?:\.\d+)?(?:\s*[kmg]?bps)?", settings[key], re.I):
             raise ValueError(f"{key} 必须是带宽值，如 30 mbps")
     if bool(settings.get("HY2_UP")) != bool(settings.get("HY2_DOWN")):
         raise ValueError("HY2_UP 与 HY2_DOWN 必须同时设置")
-    if settings.get("CDN_ONLY") == "true":
-        if settings.get("CDN_ENABLE") != "true":
-            raise ValueError("CDN_ONLY=true 必须同时设置 CDN_ENABLE=true")
-        if settings.get("WARP_ENABLE") == "true":
-            raise ValueError("WARP_ENABLE=true 不能与 CDN_ONLY=true 同时使用")
     if deployment:
-        if settings.get("CDN_ENABLE") == "true":
-            required = ("CF_API_TOKEN", "CDN_HOSTNAME", "CDN_TUNNEL_NAME")
-            if any(not settings.get(key) for key in required):
-                raise ValueError("CDN 缺少 CF_API_TOKEN/CDN_HOSTNAME/CDN_TUNNEL_NAME")
         if settings.get("HY2_ACME_ENABLE") == "true":
             required = ("HY2_ACME_DOMAIN", "HY2_ACME_EMAIL", "HY2_ACME_DNS_TOKEN")
             if any(not settings.get(key) for key in required):
@@ -123,11 +108,13 @@ def validate(settings, *, deployment=False):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("conf-shell", "settings-shell", "validate", "connection-shell", "save-connection"))
+    parser.add_argument("action", choices=("conf-shell", "settings-shell", "validate", "validate-source",
+                                           "connection-shell", "save-connection"))
     parser.add_argument("state_dir", type=Path)
     args = parser.parse_args()
-    if args.action == "validate":
-        validate(load_settings(args.state_dir), deployment=True)
+    if args.action in ("validate", "validate-source"):
+        # A profile used only as a preference source is not itself being deployed.
+        validate(load_settings(args.state_dir), deployment=args.action == "validate")
         return
     if args.action == "save-connection":
         import tempfile

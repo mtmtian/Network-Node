@@ -32,11 +32,9 @@ def domain_rules(group, *, service_name=None, suffix_exits=None):
     return '\n'.join(lines)
 
 
-def app_rules(target, device, group):
+def app_rules(target, group):
     # App bundle prefix matching is Stash-specific; do not export it to Mihomo.
     # iOS ignores process rules, so its configuration relies on domain rules.
-    if device != 'mac':
-        return ''
     if target == 'stash':
         return '\n'.join(f'  - PROCESS-NAME,/Applications/{app}.app/,{group}'
                          for app in ('Antigravity', 'Antigravity IDE'))

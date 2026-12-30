@@ -17,20 +17,11 @@ class MihomoConfigIntegrationTest(unittest.TestCase):
     def test_current_mihomo_accepts_explicit_strict_mode(self):
         self.check_config("AI_STRICT_MODE=true\n")
 
-    def test_current_mihomo_accepts_pin_hopping_cdn_and_warp(self):
+    def test_current_mihomo_accepts_pin_and_hopping(self):
         self.check_config(
-            "AI_STRICT_MODE=true\nCDN_ENABLE=true\nCDN_HOSTNAME=cdn.example.com\nCDN_WS_PATH=ws-test\n"
-            "WARP_ENABLE=true\nWARP_REALITY_PORT=41000\nHY2_PORT_RANGE=31000-31010\n"
+            "AI_STRICT_MODE=true\nHY2_PORT_RANGE=31000-31010\n"
             "HY2_HOP_INTERVAL=15-30\nHY2_UP=30 mbps\nHY2_DOWN=200 mbps\nHY2_OBFS_ENABLE=true\n",
-            "HY2_CERT_SHA256=" + "ab" * 32 + "\nHY2_OBFS_PASSWORD=test-obfs\n"
-            "CDN_UUID_mac=00000000-0000-4000-8000-000000000002\n"
-            "WARP_REALITY_UUID_mac=00000000-0000-4000-8000-000000000003\n",
-        )
-
-    def test_current_mihomo_accepts_cdn_only(self):
-        self.check_config(
-            "AI_STRICT_MODE=true\nCDN_ENABLE=true\nCDN_ONLY=true\nCDN_HOSTNAME=cdn.example.com\nCDN_WS_PATH=ws-test\n",
-            "CDN_UUID_mac=00000000-0000-4000-8000-000000000002\n",
+            "HY2_CERT_SHA256=" + "ab" * 32 + "\nHY2_OBFS_PASSWORD=test-obfs\n",
         )
 
     def check_config(self, conf="", secrets=""):

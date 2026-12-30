@@ -15,7 +15,6 @@ class AggregateBalancedTest(unittest.TestCase):
         self.fixture = fixtures.AggregateTest()
         self.fixture.setUp()
         self.addCleanup(self.fixture.doCleanups)
-        self.fixture.shared_plan()
         self.fixture.plan['standalone'] = True
         self.fixture.save_plan()
 
@@ -26,7 +25,7 @@ class AggregateBalancedTest(unittest.TestCase):
     def test_balanced_main_and_other_outputs(self):
         self.fixture.generate()
         before = self.outputs()
-        self.fixture.plan.update(mihomo_main_policy='balanced', mihomo_agy_proxy='gcloud/CDN')
+        self.fixture.plan.update(mihomo_main_policy='balanced', mihomo_agy_proxy='gcloud/Reality')
         self.fixture.save_plan()
         self.fixture.generate()
         after = self.outputs()
@@ -40,23 +39,23 @@ class AggregateBalancedTest(unittest.TestCase):
         self.assertEqual(main['rules'][-1], 'MATCH,🌐 普通海外')
         groups = {g['name']: g for g in main['proxy-groups']}
         self.assertEqual(groups['🛡 敏感服务'], dict(name='🛡 敏感服务', type='select',
-                                               proxies=['cstone/Reality', 'gcloud/CDN']))
+                                               proxies=['cstone/Reality', 'gcloud/Reality']))
         self.assertEqual(groups['🍎 Apple 基础服务']['proxies'], ['DIRECT', '🌐 普通海外', '🛡 敏感服务'])
         for process in ('agy_acp_server.par', 'localharness_external', 'agy'):
-            rule = f'AND,((PROCESS-NAME,{process}),(DOMAIN-SUFFIX,googleapis.com)),gcloud/CDN'
+            rule = f'AND,((PROCESS-NAME,{process}),(DOMAIN-SUFFIX,googleapis.com)),gcloud/Reality'
             self.assertEqual(main['rules'].count(rule), 1)
             self.assertLess(main['rules'].index(rule), main['rules'].index('DOMAIN,oauth2.googleapis.com,🤖 AI / Meta 服务'))
         google_rules = [
             'AND,((PROCESS-PATH,/Applications/Antigravity.app/Contents/Resources/bin/language_server),'
-            '(DOMAIN-SUFFIX,googleapis.com)),gcloud/CDN',
-            'DOMAIN-SUFFIX,aistudio.google.com,gcloud/CDN',
-            'DOMAIN-SUFFIX,ai.google.dev,gcloud/CDN',
-            'DOMAIN-SUFFIX,generativelanguage.googleapis.com,gcloud/CDN',
-            'DOMAIN,accounts.google.com,gcloud/CDN',
-            'DOMAIN,oauth2.googleapis.com,gcloud/CDN',
-            'DOMAIN-SUFFIX,gemini.google.com,gcloud/CDN',
-            'DOMAIN,geminiweb-pa.clients6.google.com,gcloud/CDN',
-            *[f'{match},gcloud/CDN' for match in fixtures.GOOGLE_WEB_RULES],
+            '(DOMAIN-SUFFIX,googleapis.com)),gcloud/Reality',
+            'DOMAIN-SUFFIX,aistudio.google.com,gcloud/Reality',
+            'DOMAIN-SUFFIX,ai.google.dev,gcloud/Reality',
+            'DOMAIN-SUFFIX,generativelanguage.googleapis.com,gcloud/Reality',
+            'DOMAIN,accounts.google.com,gcloud/Reality',
+            'DOMAIN,oauth2.googleapis.com,gcloud/Reality',
+            'DOMAIN-SUFFIX,gemini.google.com,gcloud/Reality',
+            'DOMAIN,geminiweb-pa.clients6.google.com,gcloud/Reality',
+            *[f'{match},gcloud/Reality' for match in fixtures.GOOGLE_WEB_RULES],
         ]
         app_rule = next(r for r in main['rules'] if r.startswith('PROCESS-PATH-REGEX,'))
         for rule in google_rules:
@@ -70,7 +69,7 @@ class AggregateBalancedTest(unittest.TestCase):
         without_override = self.outputs()['mihomo/routing.yaml']
         pinned = [r for r in main['rules'] if r not in without_override['rules']]
         self.assertEqual(pinned[:3], [
-            f'AND,((PROCESS-NAME,{name}),(DOMAIN-SUFFIX,googleapis.com)),gcloud/CDN'
+            f'AND,((PROCESS-NAME,{name}),(DOMAIN-SUFFIX,googleapis.com)),gcloud/Reality'
             for name in ('agy_acp_server.par', 'localharness_external', 'agy')])
         self.assertEqual(pinned[3:], google_rules)
         self.assertEqual([r for r in main['rules'] if r not in pinned], without_override['rules'])
@@ -98,7 +97,7 @@ class AggregateBalancedTest(unittest.TestCase):
     def test_split_google_exits_only_change_main_google_rules(self):
         # Given two explicitly chosen service exits outside the ordinary sensitive pool,
         # only the three agy processes move to lax; browser/GUI and Studio RPCs stay together.
-        self.fixture.plan.update(mihomo_main_policy='daily', mihomo_agy_proxy='gcloud/CDN')
+        self.fixture.plan.update(mihomo_main_policy='daily', mihomo_agy_proxy='gcloud/Reality')
         self.fixture.save_plan()
         self.fixture.generate()
         before = self.outputs()
@@ -111,9 +110,9 @@ class AggregateBalancedTest(unittest.TestCase):
         expected = copy.deepcopy(before)
         rules = expected[main]['rules']
         for index, rule in enumerate(rules):
-            if rule.endswith(',gcloud/CDN'):
+            if rule.endswith(',gcloud/Reality'):
                 exit_name = 'lax/Reality' if '(PROCESS-NAME,' in rule else 'gcloud/Reality'
-                rules[index] = rule.removesuffix('gcloud/CDN') + exit_name
+                rules[index] = rule.removesuffix('gcloud/Reality') + exit_name
         pos = rules.index('DOMAIN,geminiweb-pa.clients6.google.com,gcloud/Reality') + 1
         rules[pos:pos] = [f'DOMAIN,{host}.clients6.google.com,gcloud/Reality'
                           for host in ('alkalimakersuite-pa', 'waa-pa', 'people-pa')]
@@ -175,7 +174,7 @@ class AggregateBalancedTest(unittest.TestCase):
             main = expected[f'{target}/routing.yaml']
             main['proxy-groups'].insert(1, {
                 'name': '✨ Google AI', 'type': 'select',
-                'proxies': ['cstone/Reality', 'gcloud/Reality', 'gcloud/CDN', 'lax/Reality'],
+                'proxies': ['cstone/Reality', 'gcloud/Reality', 'lax/Reality'],
             })
             self.assertIn('DOMAIN,flow.google.com,cstone/Reality', main['rules'])
             self.assertIn('DOMAIN,accounts.google.com,cstone/Reality', main['rules'])
@@ -197,14 +196,14 @@ class AggregateBalancedTest(unittest.TestCase):
         self.fixture.generate()
         before = self.outputs()
         original = copy.deepcopy(self.fixture.plan)
-        for value in ('lax/Reality', 'missing/CDN', '', 'gcloud/CDN,REJECT', True):
+        for value in ('lax/Reality', 'missing/CDN', '', 'gcloud/Reality,REJECT', True):
             with self.subTest(value=value):
                 self.fixture.plan = original | dict(mihomo_main_policy='balanced', mihomo_agy_proxy=value)
                 self.fixture.save_plan()
                 with self.assertRaisesRegex(ValueError, 'mihomo_agy_proxy'):
                     self.fixture.generate()
                 self.assertEqual(before, self.outputs())
-        self.fixture.plan = original | dict(mihomo_main_policy='strict', mihomo_agy_proxy='gcloud/CDN')
+        self.fixture.plan = original | dict(mihomo_main_policy='strict', mihomo_agy_proxy='gcloud/Reality')
         self.fixture.save_plan()
         with self.assertRaisesRegex(ValueError, 'balanced'):
             self.fixture.generate()
@@ -217,13 +216,13 @@ class AggregateBalancedTest(unittest.TestCase):
         for process in ('agy_acp_server.par', 'localharness_external', 'agy'):
             self.assertFalse(any(f'(PROCESS-NAME,{process}),' in r for r in rules), process)
         self.assertFalse(any('PROCESS-PATH,/Applications/Antigravity.app/' in r for r in rules))
-        self.assertNotIn('DOMAIN-SUFFIX,aistudio.google.com,gcloud/CDN', rules)
-        self.assertNotIn('DOMAIN-SUFFIX,ai.google.dev,gcloud/CDN', rules)
-        self.assertNotIn('DOMAIN-SUFFIX,generativelanguage.googleapis.com,gcloud/CDN', rules)
-        self.assertNotIn('DOMAIN,accounts.google.com,gcloud/CDN', rules)
-        self.assertNotIn('DOMAIN,oauth2.googleapis.com,gcloud/CDN', rules)
-        self.assertNotIn('DOMAIN-SUFFIX,gemini.google.com,gcloud/CDN', rules)
-        self.assertNotIn('DOMAIN,geminiweb-pa.clients6.google.com,gcloud/CDN', rules)
+        self.assertNotIn('DOMAIN-SUFFIX,aistudio.google.com,gcloud/Reality', rules)
+        self.assertNotIn('DOMAIN-SUFFIX,ai.google.dev,gcloud/Reality', rules)
+        self.assertNotIn('DOMAIN-SUFFIX,generativelanguage.googleapis.com,gcloud/Reality', rules)
+        self.assertNotIn('DOMAIN,accounts.google.com,gcloud/Reality', rules)
+        self.assertNotIn('DOMAIN,oauth2.googleapis.com,gcloud/Reality', rules)
+        self.assertNotIn('DOMAIN-SUFFIX,gemini.google.com,gcloud/Reality', rules)
+        self.assertNotIn('DOMAIN,geminiweb-pa.clients6.google.com,gcloud/Reality', rules)
         self.fixture.plan.pop('credential_identity')
         self.fixture.plan.update(devices=['mac'], client='mihomo', standalone=False)
         self.fixture.save_plan()
