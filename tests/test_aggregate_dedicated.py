@@ -97,6 +97,28 @@ class DedicatedFixture(unittest.TestCase):
 @unittest.skipUnless(fixtures.yaml, 'PyYAML required')
 class DedicatedPoolsTest(DedicatedFixture):
 
+    def test_ai_category_including_regex_precedes_ads_and_domestic_fallback(self):
+        for target, cfg in self.render().items():
+            with self.subTest(client=target):
+                rules = cfg['rules']
+                # Domain-only MRS cannot express the ChatGPT Web PubSub regex.
+                # Consume the whole DNS category, including future regex entries.
+                category = 'category-ai-!cn'
+                ai = f'GEOSITE,{category},{aggregate.AI}'
+                self.assertEqual(cfg['dns']['nameserver-policy']['geosite:' + category],
+                                 ['https://1.1.1.1/dns-query', 'https://1.0.0.1/dns-query'])
+                self.assertEqual(rules.count(ai), 1)
+                self.assertLess(rules.index('RULE-SET,ai,' + aggregate.AI), rules.index(ai))
+                ads = f'RULE-SET,ads-lite,{aggregate.ADS},no-resolve'
+                self.assertLess(rules.index(ai), rules.index(ads))
+                self.assertLess(rules.index(ads), rules.index('RULE-SET,cn,' + aggregate.CN))
+                self.assertEqual(cfg['rule-providers']['cn-ip']['behavior'], 'ipcidr')
+                self.assertEqual(rules[-4:], [
+                    'GEOSITE,geolocation-!cn,' + aggregate.OVERSEAS,
+                    'RULE-SET,cn-ip,' + aggregate.CN,
+                    'GEOIP,CN,' + aggregate.CN,
+                    'MATCH,' + aggregate.OVERSEAS])
+
     def test_trading_and_social_pools_follow_the_agreed_defaults(self):
         for target, cfg in self.render().items():
             with self.subTest(client=target):
@@ -304,9 +326,9 @@ class DedicatedPoolsTest(DedicatedFixture):
         rules = cfg['mihomo']['rules']
         domain_routes = [i for i, r in enumerate(rules) if r.endswith(',' + aggregate.TRADING) and i != rules.index(rule)]
         self.assertLess(max(domain_routes), rules.index(rule))
-        self.assertLess(rules.index('RULE-SET,ads-lite,' + aggregate.ADS), rules.index(rule))
-        # Only the CN IP fallbacks and MATCH follow it.
-        self.assertEqual(rules[rules.index(rule) + 1:], ['RULE-SET,cn-ip,🇨🇳 国内流量', 'GEOIP,CN,🇨🇳 国内流量',
+        self.assertLess(rules.index(f'RULE-SET,ads-lite,{aggregate.ADS},no-resolve'), rules.index(rule))
+        self.assertEqual(rules[rules.index(rule) + 1:], [f'GEOSITE,geolocation-!cn,{aggregate.OVERSEAS}',
+                                                         'RULE-SET,cn-ip,🇨🇳 国内流量', 'GEOIP,CN,🇨🇳 国内流量',
                                                          f'MATCH,{aggregate.OVERSEAS}'])
         # Stash, and every standalone file, rely on domain rules alone.
         for target in CLIENTS:
@@ -371,9 +393,50 @@ class DedicatedPoolsTest(DedicatedFixture):
                 for host in other:
                     self.assertNotEqual(first_hit(cfg['rules'], host), aggregate.SOCIAL, host)
 
-    def test_social_must_have_its_own_server_and_social_protocol_is_gone(self):
+    def test_social_can_borrow_sensitive_server_without_reassigning_it(self):
+        original = self.render()
+        plan = self.fixture.plan
+        sources = plan['sources']
+        plan['sources'] = [s for s in sources if s['name'] != 'socialsrv']
+        plan['social_proxy'] = 'cstone/Reality'
+        self.fixture.save_plan()
+        for target, cfg in self.render().items():
+            with self.subTest(client=target):
+                old = original[target]
+                self.assertEqual(cfg['rules'], old['rules'])
+                self.assertEqual(cfg['dns'], old['dns'])
+                groups = {g['name']: g for g in cfg['proxy-groups']}
+                self.assertEqual(groups[aggregate.SOCIAL_AUTO]['proxies'], ['cstone/Reality'])
+                for group in old['proxy-groups']:
+                    if group['name'] not in (aggregate.SOCIAL_AUTO, aggregate.MANUAL):
+                        self.assertEqual(groups[group['name']], group)
+                self.assertEqual(cfg['proxies'], [p for p in old['proxies'] if not p['name'].startswith('socialsrv/')])
+                self.assertEqual(groups[aggregate.MANUAL]['proxies'], [p['name'] for p in cfg['proxies']])
+                self.assertTrue((self.fixture.output(target=target).parent / 'routing-cstone.yaml').is_file())
+        self.assertEqual(self.fixture.generate(check=True), 0)
+        plan['sources'] = sources
+        plan['social_proxy'] = 'socialsrv/HY2'
+        self.fixture.save_plan()
+        self.assertEqual(self.render(), original)
+
+    def test_trading_and_explicit_google_pins_remain_separate(self):
+        self.fixture.plan.update(social_proxy='cstone/Reality', trading_proxy='gcloud/Reality')
+        self.fixture.save_plan()
+        with self.assertRaisesRegex(ValueError, '交易'):
+            self.fixture.generate()
+        self.fixture.plan.update(trading_proxy='tradesrv/Reality', google_ai_follow_sensitive=False,
+                                 stash_google_ai_proxy='cstone/Reality')
+        self.fixture.save_plan()
+        with self.assertRaisesRegex(ValueError, 'Google AI'):
+            self.fixture.generate()
+        self.assert_not_written()
+
+    def test_social_must_be_separate_from_trading_and_social_protocol_is_gone(self):
         for change, error in (({'social_proxy': 'tradesrv/HY2'}, '不能与交易共用'),
                               ({'social_proxy': 'tradesrv/Reality'}, '不能与交易共用'),
+                              ({'social_proxy': 'missing/Reality'}, 'sources'),
+                              ({'social_proxy': 'manualsrv/Reality'}, '手动'),
+                              ({'social_proxy': 'cstone/HY2'}, '已校验'),
                               ({'social_proxy': None}, '需要 social_proxy|必须用 social_proxy'),
                               ({'social_protocol': 'HY2'}, 'social_protocol 已移除'),
                               ({'social_protocol': 'HY2', 'social_proxy': 'socialsrv/HY2'}, 'social_protocol 已移除')):
@@ -446,6 +509,7 @@ class DedicatedPoolsTest(DedicatedFixture):
                     cfg = self.render()
                     fallback = aggregate.OVERSEAS if value else None
                     self.assertEqual(cfg['stash']['rules'][-1], f'MATCH,{fallback or aggregate.SENSITIVE}')
+                    self.assertEqual('RULE-SET,cn-ip,' + aggregate.CN in cfg['stash']['rules'], value is True)
                     default = aggregate.SENSITIVE if policy == 'strict' else aggregate.OVERSEAS
                     self.assertEqual(cfg['mihomo']['rules'][-1], f'MATCH,{fallback or default}')
         self.fixture.plan.update(mihomo_main_policy='daily', unmatched_overseas='true')

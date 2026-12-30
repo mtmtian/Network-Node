@@ -400,6 +400,7 @@ class DeployRolesTest(dedicated.DedicatedFixture):
     def test_servers_with_different_purposes_cannot_share_an_address_or_a_key(self):
         # profile, alias, borrowed-from profile, borrowed-from alias, the two roles in node order
         pairs = (('fast', 'lax', 'primary', 'cstone', ('cstone', '敏感服务'), ('lax', '普通')),
+                 ('social', 'socialsrv', 'primary', 'cstone', ('cstone', '敏感服务'), ('socialsrv', '社媒')),
                  ('social', 'socialsrv', 'trade', 'tradesrv', ('tradesrv', '交易'), ('socialsrv', '社媒')),
                  ('fast', 'lax', 'trade', 'tradesrv', ('lax', '普通'), ('tradesrv', '交易')),
                  ('fast', 'lax', 'social', 'socialsrv', ('lax', '普通'), ('socialsrv', '社媒')),

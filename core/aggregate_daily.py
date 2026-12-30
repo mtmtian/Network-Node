@@ -15,7 +15,7 @@ def overseas_dns_rules(overseas):
     return ''.join(f'  - IP-CIDR,{ip}/32,{overseas},no-resolve\n' for ip in OVERSEAS_DNS)
 
 
-def daily_sections(ai, sensitive, overseas, apple, cn, *, x_proxy=None):
+def daily_sections(ai, sensitive, overseas, apple, *, x_proxy=None):
     def rules(kind, names, policy):
         return ''.join(f'  - {kind},{name},{policy}\n' for name in names)
 
@@ -42,5 +42,4 @@ def daily_sections(ai, sensitive, overseas, apple, cn, *, x_proxy=None):
         APPLE_RULES=rules('DOMAIN-SUFFIX', ('apple.com', 'icloud.com', 'icloud-content.com',
                                          'mzstatic.com', 'apple-dns.net', 'aaplimg.com',
                                          'cdn-apple.com', 'itunes.com'), apple),
-        CN_IP_RULES=f'  - RULE-SET,cn-ip,{cn}\n  - GEOIP,CN,{cn}\n',
         FINAL_POLICY=overseas)

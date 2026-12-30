@@ -47,7 +47,7 @@
   - RULE-SET,instagram,{AI}
   - RULE-SET,whatsapp,{AI}
   - RULE-SET,ai,{AI}
-  - RULE-SET,tiktok,{SENSITIVE}
+{AI_CATEGORY_RULE}  - RULE-SET,tiktok,{SENSITIVE}
 
   # 4. Apple 海外能力与业务依赖
 {SIRI_RULE}  - RULE-SET,siri,{SENSITIVE}
@@ -79,7 +79,7 @@
   - DOMAIN-SUFFIX,business.tiktok.com,{SENSITIVE}
 
   # 5. 广告拦截
-  - RULE-SET,ads-lite,{ADS}
+  - RULE-SET,ads-lite,{ADS}{ADS_OPTIONS}
 
   # 6. 国内白名单与 Apple 基础服务
   - RULE-SET,apple-cn,{CN}

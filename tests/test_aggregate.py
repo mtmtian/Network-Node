@@ -152,12 +152,12 @@ class AggregateTest(unittest.TestCase):
                 manual = next(g for g in expected_groups if g['name'] == aggregate.MANUAL)
                 manual['proxies'].extend(dedicated)
                 self.assertEqual([g for g in new['proxy-groups'] if g['name'] not in own], expected_groups)
-                # Only Mihomo gets the process fallback: one rule, right before the CN IP rules and MATCH.
+                # Only Mihomo gets the process fallback, right before the overseas/CN decision.
                 app_rules = [r for r in new['rules'] if r.startswith('AND,((PROCESS-PATH-REGEX,')]
                 self.assertEqual(len(app_rules), 1 if target == 'mihomo' else 0)
                 self.assertFalse([r for r in new['rules'] if r.startswith('PROCESS-') and r.endswith(',' + aggregate.TRADING)])
                 if app_rules:
-                    self.assertEqual(new['rules'][-4:-3], app_rules)
+                    self.assertEqual(new['rules'][-5:-3], app_rules + ['GEOSITE,geolocation-!cn,' + aggregate.OVERSEAS])
                 expected = [r.rsplit(',', 1)[0] + ',' + aggregate.TRADING
                             if r.split(',')[1] in pinned else r for r in old[target]['rules']]
                 self.assertEqual([r for r in new['rules'] if r not in app_rules], expected)
