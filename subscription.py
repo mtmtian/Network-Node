@@ -95,17 +95,26 @@ class Cloudflare:
         return result.get('result')
 
 
-def verified_file(profile, server=None):
+def verified_file(profile, server=None, *, subscription_name=None):
     if not NAME.fullmatch(profile):
         raise PublishError('profile 名称无效')
     state = ROOT / 'profiles' / profile
-    aggregate = (state / 'aggregate.json').is_file()
+    plan_path = state / 'aggregate.json'
+    aggregate = plan_path.is_file()
+    if subscription_name is not None and (not aggregate or server is not None):
+        raise PublishError('沿用源订阅名仅适用于单源 compact 主配置')
     cli = 'aggregate.py' if aggregate else 'node.py'
     prefix = output_name(profile, server)
     if aggregate and server is None:
-        plan = json.loads((state / 'aggregate.json').read_text())
+        plan = json.loads(plan_path.read_bytes())
         if not isinstance(plan, dict) or 'mihomo_main_policy' not in plan:
             raise PublishError('发布主订阅前必须显式设置 mihomo_main_policy，避免默认 strict 覆盖线上策略')
+        if subscription_name is not None:
+            sources = plan.get('sources')
+            if (plan['mihomo_main_policy'] != 'compact' or not isinstance(sources, list)
+                    or len(sources) != 1 or not isinstance(sources[0], dict)
+                    or sources[0].get('profile') != subscription_name):
+                raise PublishError('只能沿用 compact 计划中唯一源 profile 的订阅名')
     if not aggregate:
         config = load_settings(state)
         if config.get('CLIENT_CONFIG_ENABLE', 'true') == 'false':
@@ -126,6 +135,8 @@ def verified_file(profile, server=None):
         raise PublishError('成品归属与当前 profile 不一致；请先 render')
     before = source.read_bytes()
     run([sys.executable, str(ROOT / cli), 'check', '--profile', profile, '--client', 'mihomo'])
+    if subscription_name is not None and json.loads(plan_path.read_bytes()) != plan:
+        raise PublishError('校验期间汇总计划改变；重新运行 publish')
     if source.read_bytes() != before:
         raise PublishError('校验期间成品改变；重新运行 publish')
     if len(before) > 1024 * 1024 or b'\nproxies:\n' not in before or b'\nrules:\n' not in before:
@@ -170,7 +181,11 @@ def main():
     parser.add_argument('action', choices=('set-token', 'publish', 'verify', 'copy-link', 'import'))
     parser.add_argument('--profile', default='routing')
     parser.add_argument('--server', help='从主配置派生的单服务器别名')
+    parser.add_argument('--subscription-name', help='仅 publish/verify：沿用单源 compact 计划的源 profile 名')
     args = parser.parse_args()
+    if args.subscription_name is not None and (
+            args.action not in ('publish', 'verify') or args.server is not None):
+        parser.error('--subscription-name 只适用于 publish/verify 主配置')
     config, base = settings()
     account = config['account_id']
     if not re.fullmatch(r'[a-f0-9]{32}', account):
@@ -183,7 +198,8 @@ def main():
             env=os.environ | {'WRANGLER_SEND_METRICS': 'false'})
         print('订阅令牌已保存到钥匙串，云端只保存 SHA256 校验值；未输出令牌。')
         return
-    name = output_name(args.profile, args.server)
+    name = (output_name(args.subscription_name) if args.subscription_name is not None
+            else output_name(args.profile, args.server))
     url = subscription_url(base, name, token)
     if args.action == 'copy-link':
         run(['pbcopy'], input=url.encode())
@@ -196,7 +212,7 @@ def main():
         run(['osascript', '-l', 'JavaScript', '-'], input=script, text=True)
         print('已向 Clash Verge 发送导入请求；请在客户端检查下载结果。')
         return
-    content = verified_file(args.profile, args.server)
+    content = verified_file(args.profile, args.server, subscription_name=args.subscription_name)
     if args.action == 'publish':
         namespace = next(item['id'] for item in config['kv_namespaces'] if item['binding'] == 'CONFIGS')
         if not re.fullmatch(r'[a-f0-9]{32}', namespace):

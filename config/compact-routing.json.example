@@ -1,0 +1,12 @@
+{
+  "mihomo_main_policy": "compact",
+  "credential_identity": "mac",
+  "sources": [
+    {"profile": "primary", "name": "jp"},
+    {"profile": "trade", "name": "hk"},
+    {"profile": "fast", "name": "lax"}
+  ],
+  "sensitive": ["jp/Reality"],
+  "overseas_fallback": ["jp/Reality", "jp/HY2", "jp/AnyTLS", "lax/Reality"],
+  "trading_proxy": "hk/Reality"
+}

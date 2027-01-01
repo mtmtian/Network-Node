@@ -2,6 +2,36 @@
 
 `aggregate.py` 从明确列出的本地源 profile 生成客户端配置，默认同时输出 Stash 和 Mihomo（Clash Verge Rev）。共用节点来源与分流意图，各自输出原生字段。生成不部署服务器、不切换客户端；发布是显式操作。
 
+## 精简策略（两端主配置）
+
+选用 `"mihomo_main_policy": "compact"` 时，Stash 和 Mihomo 都按下表显示。使用[单源计划](../config/compact-jp.json.example)或[三源计划](../config/compact-routing.json.example)，把各个 `profile` 和共享凭据身份替换成本机已有的名称。新建独立的汇总 profile，保存为 `profiles/<汇总名>/aggregate.json`。只接受示例中的字段，不混用旧分组或单服务器输出开关。
+
+| 顺序 | 可见组 | 默认和可选项 |
+|---|---|---|
+| 1 | 🤖 AI 与账号 | `sensitive` 中唯一的已校验 Reality，例如 jp/Reality。故障时不切线 |
+| 2 | 🌐 普通海外 | 隐藏主备，或手动选择 |
+| 3 | 📈 交易 | 隐藏主备，或手动选择。省略 `trading_proxy` 时没有此组，交易域名优先走普通海外 |
+| 4 | 🇨🇳 国内直连 | DIRECT，或普通海外 |
+| 5 | 🛑 广告拦截 | REJECT，或 DIRECT |
+| 6 | 🔧 手动选择 | 全部节点，包括未校验的协议。所有切到手动的组共享这次选择 |
+
+`overseas_fallback` 按列出的顺序做健康检查和故障切换，首选恢复后优先使用它。允许显式列入 AI 服务器上的节点，仍检查不同用途的别名是否共用地址或 Reality 公钥。交易服务器不能列入。缺少指定节点会停止生成，未通过目标客户端证书校验的节点只供手动选择，主备全被排除时停止生成。三源示例中，已校验的日本节点排在 lax/Reality 前，交易自动出口只用香港的 Reality 和已校验的同机 HY2。换主备只需调整清单和相应的源。
+
+局域网和基础设施规则之后，交易域名优先。AI、Meta、TikTok、LINE、广告平台与归因服务、Siri、Apple AI 及 iCloud 专用代理都走 AI 与账号，明确的账号域名用 Cloudflare 解析。广告拦截后，Apple 基础服务、Spotify 和国内域名走国内直连，使用国内解析器。X、YouTube、Telegram、Threads 等走普通海外，普通海外使用 Google 解析。海外域名规则先于国内 IP，最后 MATCH 走普通海外。动态规则依赖客户端加载的清单和地理数据。Mihomo 保留 Lightpanda 置顶保护和交易客户端无主机名兜底，Stash 仍靠交易域名分流。
+
+### 单源汇总沿用源订阅链接
+
+例如源名为 `primary`，汇总名为 `jp-compact`。本地继续分别持有 `primary.yaml` 和 `jp-compact.yaml`，保留原归属。先生成、检查，并确认客户端配置符合预期。仅在确认要更新原订阅时运行发布命令。
+
+```bash
+python3 aggregate.py render --profile jp-compact
+python3 aggregate.py check --profile jp-compact
+python3 subscription.py publish --profile jp-compact --subscription-name primary
+python3 subscription.py verify --profile jp-compact --subscription-name primary
+```
+
+`--subscription-name` 只允许单源 compact 主配置的 publish 和 verify 使用，必须恰好等于唯一源 profile 名。发布前仍按汇总名校验归属、源和成品。省略参数会使用汇总名作为新订阅名。原令牌和链接不变，勿再用单机发布命令覆盖该订阅。若需恢复原单机策略，先核对并重新生成单机成品，再用原单机 profile 发布并验证。仅回退代码不会恢复远端 KV。
+
 ## 默认严格策略的分流约定
 
 以下约定适用于默认的 `mihomo_main_policy: strict`、未启用 `unmatched_overseas` 的 Stash 及单服务器文件。Stash 主配置开启普通海外兜底后的差异见[未匹配流量](#未匹配流量)。不要把默认严格策略覆盖到已启用 daily 的线上主订阅。
@@ -96,7 +126,7 @@ python3 aggregate.py check --profile routing
 
 新增的 `balanced` 策略组合手动敏感出口、普通海外兜底、Google + Cloudflare 解析、Apple 功能分流及可选 OMB agy 固定出口，见 [OMB agy 与 balanced 主订阅](omb-agy-routing.md)。下面的表格描述兼容保留的旧 daily 策略。
 
-共享计划可添加 `"mihomo_main_policy": "daily"`；合法值为 `strict`（默认）、`daily` 或 `balanced`，拼写错误停止生成。该字段仅作用于 **Mihomo 主配置**；Stash、单服务器输出及单节点生成器保持各自原策略。它用于维护已有云端主订阅的路由，不从云端 YAML 导入凭据或复制一套完整配置。
+共享计划可添加 `"mihomo_main_policy": "daily"`。原有的 `strict`（默认）、`daily` 和 `balanced` 仅作用于 **Mihomo 主配置**，Stash、单服务器输出及单节点生成器保持各自原策略。另有双端共用的 `compact`，见上文。拼写错误停止生成。
 
 | 项目 | daily 主配置 |
 |---|---|
