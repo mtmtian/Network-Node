@@ -47,6 +47,7 @@ CN = '🇨🇳 国内流量'
 APPLE = '🍎 Apple 基础服务'
 ADS = '🛑 屏蔽流量'
 ACCOUNT = '🤖 AI 与账号'
+ACCOUNT_AUTO = '🤖 AI 与账号·同机容灾'
 DOMESTIC = '🇨🇳 国内直连'
 BLOCK = '🛑 广告拦截'
 OVERSEAS_AUTO = '🌐 普通海外·主备'
@@ -254,7 +255,7 @@ def load_plan(root, profile):
         raise ValueError('sensitive 必须按优先顺序列出 source 别名/Reality')
     if fallback:
         if len(sensitive) != 1:
-            raise ValueError('compact 的 AI 与账号必须固定在唯一一个 Reality 节点')
+            raise ValueError('compact 的 sensitive 只能指定一台服务器的 Reality 主节点')
         for node in fallback:
             if server_alias(node) not in names or (trading and server_alias(node) == server_alias(trading)):
                 raise ValueError('overseas_fallback 只能引用已声明的非交易服务器')
@@ -381,7 +382,11 @@ def groups(nodes, sensitive, target, *, daily=False, google_default=None, tradin
                          claims=claims, ordered=compact)
     dedicated = []
     if compact:
-        selections = [(ACCOUNT, sensitive), (OVERSEAS, [OVERSEAS_AUTO, MANUAL])]
+        first, = sensitive
+        alias = server_alias(first)
+        manual = [f'{alias}/{p}' for p in ('Reality', 'HY2', 'AnyTLS') if f'{alias}/{p}' in nodes]
+        selections = [(ACCOUNT, [ACCOUNT_AUTO, *manual]), (OVERSEAS, [OVERSEAS_AUTO, MANUAL])]
+        dedicated.append((ACCOUNT_AUTO, 'fallback', dedicated_pool(fields, first, target)))
         dedicated.append((OVERSEAS_AUTO, 'fallback', auto))
     else:
         selections = [(AI, [SENSITIVE])]
@@ -729,7 +734,7 @@ def generate(root, profile, *, target=None, check=False, publish_to=None):
         print('汇总配置与所有当前源一致' if current else '汇总配置缺失或已过期，请重新 render')
         return 0 if current else 1
     print(f'已生成 {sum(len(files) for _, files in bundles)} 份汇总配置：' + '、'.join(targets))
-    print('AI 与账号固定使用指定节点。未部署或切换客户端。' if plan['mihomo_main_policy'] == 'compact'
+    print('AI 与账号仅使用指定服务器，默认同机容灾。未部署或切换客户端。' if plan['mihomo_main_policy'] == 'compact'
           else '敏感出口限定为计划中的显式清单。未部署或切换客户端。')
     return 0
 

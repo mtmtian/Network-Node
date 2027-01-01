@@ -157,9 +157,11 @@ Stash 的节点域名独立解析功能需要 iOS/tvOS 3.6 或 macOS 4.3 及以�
 `AI_STRICT_MODE=false`、`PRIVACY_MODE=false` 为默认值。静态内网规则最先匹配，AI/认证/第三方依赖保护先于广告拦截和国内域名/IP 分流，
 因此一个已识别的 AI 依赖即使解析到国内地址，也不会被后面的 CN 规则抢走。普通国内网站由 `.cn`、CN 域名集和 CN 地址规则送入国内流量组，首次默认 `DIRECT`。
 
-AI 组只使用 Reality，经 VPS 的 Xray IPv4 出口，不加入 HY2 或 AnyTLS；Reality 不可用时 AI 流量失败，不会换到其他协议。
+单机配置的 AI 组只使用 Reality，经 VPS 的 Xray IPv4 出口，不加入 HY2 或 AnyTLS。Reality 不可用时 AI 流量失败，不会换到其他协议。
 普通海外流量保留 Reality → HY2 → AnyTLS 故障切换；Apple 基础服务和 Spotify 保留原有直连策略。
 未匹配任何规则的流量默认代理，不会因开启国内直连而将全部未知请求直连。
+
+[双端汇总策略 `compact`](docs/aggregate-routing.md) 的「🤖 AI 与账号」默认使用同机容灾。Reality 故障时切到同机已校验的 HY2，恢复后切回。也可手选同机 Reality、HY2 或 AnyTLS。启用前请逐协议核对公网 IPv4 和 IPv6 出口。更新订阅后若客户端保留了原先的 Reality 选择，需手选「🤖 AI 与账号·同机容灾」开启自动切换。
 
 AI 动态规则使用 MetaCubeX `category-ai-!cn`，既有监控/认证依赖保护保留在广告规则之前，
 并补充 [OpenAI 官方网络白名单](https://help.openai.com/en/articles/9247338-network-recommendations-for-chatgpt-errors-on-web) 中的 WorkOS、Statsig、功能开关、支付和 Apple 集成域名。

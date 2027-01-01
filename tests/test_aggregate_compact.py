@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 AI, WORLD, TRADE = '🤖 AI 与账号', '🌐 普通海外', '📈 交易'
 CN, ADS, MANUAL = '🇨🇳 国内直连', '🛑 广告拦截', '🔧 手动选择'
 PRIMARY, HK = '🌐 普通海外·主备', '📈 交易·主备'
+AI_AUTO = '🤖 AI 与账号·同机容灾'
 AI_HOSTS = ('claude.ai', 'chatgpt.com', 'gemini.google.com', 'instagram.com', 'tiktok.com',
             'ads.google.com', 'guzzoni.apple.com', 'apple-relay.apple.com', 'smoot.apple.com',
             'mask.icloud.com', 'mask-h2.icloud.com', 'mask-api.icloud.com', 'mask.apple-dns.net',
@@ -84,8 +85,10 @@ class CompactTest(unittest.TestCase):
                     nodes = [f'{a}/{p}' for a in (('jp', 'hk', 'lax') if multi else ('jp',))
                              for p in ('Reality', 'HY2', 'AnyTLS')]
                     self.assertEqual([p['name'] for p in cfg['proxies']], nodes)
-                    visible = [(AI, ['jp/Reality']), (WORLD, [PRIMARY, MANUAL])]
-                    hidden = [(PRIMARY, ['jp/Reality', 'jp/HY2'] + (['lax/Reality'] if multi else []))]
+                    visible = [(AI, [AI_AUTO, 'jp/Reality', 'jp/HY2', 'jp/AnyTLS']),
+                               (WORLD, [PRIMARY, MANUAL])]
+                    hidden = [(AI_AUTO, ['jp/Reality', 'jp/HY2']),
+                              (PRIMARY, ['jp/Reality', 'jp/HY2'] + (['lax/Reality'] if multi else []))]
                     if multi:
                         visible.append((TRADE, [HK, MANUAL]))
                         hidden.append((HK, ['hk/Reality', 'hk/HY2']))
@@ -120,6 +123,18 @@ class CompactTest(unittest.TestCase):
                         dest = rule.removesuffix(',no-resolve').rsplit(',', 1)[1]
                         self.assertIn(dest, {'DIRECT', 'REJECT', *(name for name, _ in visible)}, rule)
 
+    def test_ai_uses_sensitive_alias_and_keeps_unverified_backup_manual(self):
+        self.plan(True)
+        self.f.plan['sensitive'] = ['lax/Reality']  # No HY2 certificate pin on fast.
+        self.f.save_plan()
+        self.f.generate()
+        for client in ('stash', 'mihomo'):
+            cfg = yaml.safe_load(self.f.output(client).read_text())
+            groups = {g['name']: g['proxies'] for g in cfg['proxy-groups']}
+            self.assertEqual(groups[AI], [AI_AUTO, 'lax/Reality', 'lax/HY2', 'lax/AnyTLS'])
+            self.assertEqual(groups[AI_AUTO], ['lax/Reality'])
+            self.assertEqual(groups[PRIMARY], ['jp/Reality', 'jp/HY2', 'lax/Reality'])
+
     def test_order_can_move_off_jp_and_unverified_nodes_stay_manual(self):
         self.plan(True)
         self.f.plan['overseas_fallback'] = ['lax/HY2', 'lax/Reality', 'jp/Reality']
@@ -141,7 +156,8 @@ class CompactTest(unittest.TestCase):
                 self.f.save_plan()
                 with self.assertRaisesRegex(ValueError, 'overseas_fallback'):
                     self.f.generate()
-        for extra in ({'sensitive': ['jp/Reality', 'lax/Reality']}, {'standalone': True},
+        for extra in ({'sensitive': ['jp/Reality', 'lax/Reality']},
+                      {'sensitive': ['jp/Reality', 'hk/Reality']}, {'standalone': True},
                       {'social_proxy': 'lax/Reality'}, {'mihomo_main_policy': 'daily'}):
             self.plan(True)
             self.f.plan.update(extra)
