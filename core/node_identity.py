@@ -174,8 +174,9 @@ def check_roles(fields_by_name, roles, claims=None):
                                  '指向同一台服务器或共用 Reality 公钥，不同用途的服务器必须各自独立')
 
 
-def check_servers(fields, roles, general_nodes, sensitive, excluded_aliases, target, *, daily=False, claims=None):
-    """What would make a render impossible, found before any group is built; returns the ⚡ 自动测速 pool.
+def check_servers(fields, roles, general_nodes, sensitive, excluded_aliases, target, *, daily=False, claims=None,
+                  ordered=False):
+    """Validate role isolation and build the verified latency or ordered fallback pool.
 
     `fields` holds every node of the config, `general_nodes` those that may be tested at all,
     `excluded_aliases` the servers kept for sensitive traffic, `target` the client that reads the config.
@@ -185,6 +186,8 @@ def check_servers(fields, roles, general_nodes, sensitive, excluded_aliases, tar
             if server_alias(name) not in excluded_aliases
             and node_verified(fields[name], target)]
     if not pool:
+        if ordered:
+            raise ValueError('overseas_fallback 没有可用的已校验节点')
         raise ValueError('⚡ 自动测速没有可用节点：需要至少一台非敏感、非交易、非社媒、非手动专用服务器上已校验证书的节点')
     if not daily and not all(node_verified(fields[name], target) for name in sensitive):
         raise ValueError('敏感服务主备节点必须已校验服务器证书')

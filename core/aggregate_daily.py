@@ -15,7 +15,7 @@ def overseas_dns_rules(overseas):
     return ''.join(f'  - IP-CIDR,{ip}/32,{overseas},no-resolve\n' for ip in OVERSEAS_DNS)
 
 
-def daily_sections(ai, sensitive, overseas, apple, *, x_proxy=None):
+def daily_sections(ai, sensitive, overseas, apple, *, x_proxy=None, compact=False):
     def rules(kind, names, policy):
         return ''.join(f'  - {kind},{name},{policy}\n' for name in names)
 
@@ -26,19 +26,20 @@ def daily_sections(ai, sensitive, overseas, apple, *, x_proxy=None):
                           'substrate.office.com', 'privacy.microsoft.com',
                           'cdn.odc.officeapps.live.com', 'logincdn.msauth.net'), ai)
         + rules('DOMAIN-SUFFIX', ('copilot.microsoft.com', 'copilot.cloud.microsoft', 'copilot.com'), ai)
-        + rules('DOMAIN-SUFFIX', X_SUFFIXES, x_proxy or ai)
+        + ('' if compact else rules('DOMAIN-SUFFIX', X_SUFFIXES, x_proxy or ai))
         + rules('DOMAIN', ('aida.googleapis.com', 'aisandbox-pa.googleapis.com'), ai)
         + rules('DOMAIN-SUFFIX', ('chatgpt.livekit.cloud',), ai))
+    relay_policy = ai if compact else overseas
     relay = (rules('DOMAIN', ('mask-api.fe.apple-dns.net', 'mask-api.icloud.com',
-                             'mask-t.apple-dns.net', 'mask.apple-dns.net'), overseas)
-             + rules('DOMAIN-SUFFIX', ('mask-h2.icloud.com', 'mask.icloud.com'), overseas))
+                             'mask-t.apple-dns.net', 'mask.apple-dns.net'), relay_policy)
+             + rules('DOMAIN-SUFFIX', ('mask-h2.icloud.com', 'mask.icloud.com'), relay_policy))
     return dict(
-        CAPTIVE_RULE=rules('DOMAIN', ('captive.apple.com',), 'DIRECT'),
+        CAPTIVE_RULE='' if compact else rules('DOMAIN', ('captive.apple.com',), 'DIRECT'),
         OVERSEAS_DNS_RULES=overseas_dns_rules(overseas),
         DOWNLOAD_POLICY=overseas, ADDITIONAL_AI_RULES=ai_rules,
         APPLE_TIME_RULE=rules('DOMAIN-SUFFIX', ('time.apple.com',), apple),
         SIRI_RULE=rules('DOMAIN', ('guzzoni.apple.com',), sensitive),
-        RELAY_RULES=relay, RELAY_POLICY=overseas,
+        RELAY_RULES=relay, RELAY_POLICY=relay_policy,
         APPLE_RULES=rules('DOMAIN-SUFFIX', ('apple.com', 'icloud.com', 'icloud-content.com',
                                          'mzstatic.com', 'apple-dns.net', 'aaplimg.com',
                                          'cdn-apple.com', 'itunes.com'), apple),

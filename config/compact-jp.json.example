@@ -1,0 +1,7 @@
+{
+  "mihomo_main_policy": "compact",
+  "credential_identity": "mac",
+  "sources": [{"profile": "primary", "name": "jp"}],
+  "sensitive": ["jp/Reality"],
+  "overseas_fallback": ["jp/Reality", "jp/HY2", "jp/AnyTLS"]
+}
